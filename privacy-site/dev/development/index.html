@@ -25,6 +25,7 @@ robots: noindex, nofollow
 
 <nav class="section-jump" aria-label="On this page">
   <a href="#architecture">Architecture</a>
+  <a href="#android-tv">Android TV</a>
   <a href="#boundaries">Boundaries</a>
   <a href="#workflow">Workflow</a>
   <a href="#source-map">Source map</a>
@@ -51,6 +52,20 @@ robots: noindex, nofollow
     </div>
   </div>
   <p class="architecture-detail-panel" data-architecture-detail-panel aria-live="polite">Select an architecture layer to explore its responsibility.</p>
+</section>
+
+<section class="content-section" id="android-tv">
+  <div class="content-intro wide">
+    <p class="eyebrow">Android TV alpha</p>
+    <h2>A focused TV surface, not a port of the phone UI</h2>
+    <p>The TV application is a separate native Android project with its own lean-back navigation, release artifact, and Play testing track. It preserves the same service-owned playback and station-data boundaries while making remote focus, large-screen hierarchy, and idle behavior first-class product concerns.</p>
+  </div>
+  <div class="detail-grid three">
+    <article><span>01</span><h3>Lean-back interaction</h3><p>D-pad movement and focus order are specified and tested as product behavior. Station switching, queue access, and playback controls remain usable without touch input.</p></article>
+    <article><span>02</span><h3>Media continuity</h3><p>Media3 owns playback and system media controls. The TV alpha adds a sleep timer and audio-reactive idle visualizers without turning station data or playback state into a website-owned service.</p></article>
+    <article><span>03</span><h3>Closed-test delivery</h3><p>The first Android TV alpha is in Google Play review for its closed testing track. Delivery remains limited to opted-in testers on supported TV devices until that review completes.</p></article>
+  </div>
+  <p class="section-action"><a class="button secondary" href="https://player.jamesjennison.net/">See the Android TV product summary <span aria-hidden="true">↗</span></a></p>
 </section>
 
 <section class="content-section" id="boundaries">
