@@ -21,11 +21,13 @@ EXPECTED_PAGES = {
     "/resources/": "resources/index.html",
     "/dev/": "dev/index.html",
     "/dev/development/": "dev/development/index.html",
+    "/dev/tv/": "dev/tv/index.html",
     "/dev/testing/": "dev/testing/index.html",
     "/dev/tester-workspace/": "dev/tester-workspace/index.html",
     "/dev/roadmap/": "dev/roadmap/index.html",
     "/dev/resources/": "dev/resources/index.html",
     "/privacy/": "privacy/index.html",
+    "/tv/": "tv/index.html",
     "/turnstile-test/": "turnstile-test/index.html",
     "/404.html": "404.html",
 }

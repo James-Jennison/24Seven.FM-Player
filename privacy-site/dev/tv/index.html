@@ -1,0 +1,82 @@
+---
+layout: developer
+title: Android TV development · 24Seven.FM Player
+description: The architecture, delivery boundary, and validation plan for the native 24Seven.FM Player Android TV alpha.
+permalink: /dev/tv/
+section: tv
+robots: noindex, nofollow
+---
+<section class="page-hero" aria-labelledby="tv-development-title">
+  <div>
+    <p class="eyebrow">Android TV development</p>
+    <h1 id="tv-development-title">A distinct native TV product.</h1>
+    <p class="page-lede">The Android TV alpha has its own lean-back UI, testing track, and release artifact. It shares only the established Player boundaries: immutable UI state, repository contracts, and service-owned Media3 playback.</p>
+  </div>
+  <aside class="page-summary" aria-label="Android TV development summary">
+    <span>Architecture</span>
+    <strong>Compose + Media3</strong>
+    <dl>
+      <div><dt>UI</dt><dd>D-pad focus</dd></div>
+      <div><dt>Media</dt><dd>MediaSession</dd></div>
+      <div><dt>Track</dt><dd>closed test</dd></div>
+    </dl>
+  </aside>
+</section>
+
+<nav class="section-jump" aria-label="On this page">
+  <a href="#boundaries">Boundaries</a>
+  <a href="#experience">TV experience</a>
+  <a href="#validation">Validation</a>
+  <a href="#delivery">Delivery</a>
+</nav>
+
+<section class="content-section" id="boundaries">
+  <div class="content-intro wide">
+    <p class="eyebrow">Product boundary</p>
+    <h2>TV is a separate project, not a resized phone layout.</h2>
+    <p>The TV application owns its lean-back presentation and remote-focus model. It consumes the same approved public station playback, metadata, Queue, and Recently Played information without becoming an authority for station state, incidents, listener telemetry, or administration.</p>
+  </div>
+  <div class="principle-grid">
+    <article><span>01</span><h3>Focus is state</h3><p>Focusable destinations and D-pad transitions are designed, exercised, and preserved as part of the UI contract.</p></article>
+    <article><span>02</span><h3>Media stays service-owned</h3><p>Media3 and MediaSession maintain playback and system controls while screens render immutable state and emit actions upward.</p></article>
+    <article><span>03</span><h3>Station scope remains explicit</h3><p>Playback and public station information stay scoped to the selected station; missing evidence remains unavailable rather than inferred.</p></article>
+  </div>
+</section>
+
+<section class="content-section" id="experience">
+  <div class="content-intro wide">
+    <p class="eyebrow">Alpha capability</p>
+    <h2>Enough surface to evaluate a real living-room listening flow.</h2>
+  </div>
+  <div class="source-map">
+    <article><code>Stations</code><h3>Five public choices</h3><p>Choose among StreamingSoundtracks.com, 1980s.FM, Adagio.FM, Death.FM, and Entranced.FM with a remote-friendly station flow.</p></article>
+    <article><code>Now Playing</code><h3>Artwork and metadata</h3><p>Current station context remains readable from the primary listening surface.</p></article>
+    <article><code>Context</code><h3>Queue and Recent</h3><p>Public Queue and Recently Played views remain read-only, bounded product context.</p></article>
+    <article><code>Controls</code><h3>Media and sleep</h3><p>System media controls and a sleep timer support listening beyond a single screen.</p></article>
+    <article><code>Idle</code><h3>Audio-reactive visuals</h3><p>Visualizers are a local presentation layer; they do not publish listener or playback data.</p></article>
+    <article><code>Accessibility</code><h3>Remote clarity</h3><p>Focus order, visible state, and non-touch operation remain dedicated acceptance concerns.</p></article>
+  </div>
+</section>
+
+<section class="content-section" id="validation">
+  <div class="content-intro wide">
+    <p class="eyebrow">Validation boundary</p>
+    <h2>Test the device flow, not just the build.</h2>
+    <p>The closed-test cycle evaluates real supported TV hardware: startup and playback, D-pad focus, Queue and Recently Played navigation, system media controls, sleep behavior, accessibility, and idle visualizers. Reports exclude personal information and logs.</p>
+  </div>
+  <ol class="process-timeline">
+    <li><span>1</span><div><h3>Install from the assigned test track</h3><p>Use the supported Android TV or Google TV device assigned to the tester’s account.</p></div></li>
+    <li><span>2</span><div><h3>Exercise the listening path</h3><p>Move between stations, verify Now Playing, and enter Queue and Recently Played with the D-pad.</p></div></li>
+    <li><span>3</span><div><h3>Check continuity</h3><p>Confirm system media controls, sleep timer behavior, and the idle visualizer without treating a missing external station response as an app success.</p></div></li>
+    <li><span>4</span><div><h3>Report only actionable observations</h3><p>Describe the device, path, expected result, and observed result without account data, logs, or unrelated diagnostics.</p></div></li>
+  </ol>
+</section>
+
+<section class="cta" id="delivery" aria-labelledby="delivery-title">
+  <div>
+    <p class="eyebrow">Release path</p>
+    <h2 id="delivery-title">Closed testing before production access.</h2>
+    <p>The first Android TV alpha is in Google Play review for its closed testing track. Test delivery stays limited to opted-in participants on supported TV devices until review completes and the track becomes available.</p>
+  </div>
+  <div class="actions"><a class="button primary" href="https://player.jamesjennison.net/tv/">Open the TV product page <span aria-hidden="true">↗</span></a></div>
+</section>

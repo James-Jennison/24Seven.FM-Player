@@ -10,6 +10,7 @@ required_files=(
   404.html
   index.html
   development/index.html
+  tv/index.html
   testing/index.html
   tester-workspace/index.html
   roadmap/index.html
