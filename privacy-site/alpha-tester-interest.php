@@ -38,6 +38,16 @@ const DEVICE_FORM_FACTORS = [
     'chromebook' => 'Chromebook with Android app support',
     'other' => 'Other Android device',
 ];
+const TEST_PRODUCTS = [
+    'mobile' => '24Seven.FM Player for Android mobile',
+    'android_tv' => '24Seven.FM TV for Android TV / Google TV',
+];
+const TV_DEVICE_CLASSES = [
+    'television' => 'Smart TV with Android TV / Google TV',
+    'streamer' => 'Streaming device / dongle',
+    'set_top_box' => 'Set-top box',
+    'other' => 'Other Android TV device',
+];
 const TESTING_INTERESTS = [
     'playback' => 'Playback and media controls',
     'queue_history_data' => 'Queue, History, and station data',
@@ -219,12 +229,17 @@ function applicationFromRequest(): array
         'name' => requestField('name', 100, true),
         'email' => requestField('email', 254, true),
         'country' => requestField('country', 80),
+        'products' => requestChoices('products', TEST_PRODUCTS, count(TEST_PRODUCTS)),
         'primary_station' => requestChoice('primaryStation', PRIMARY_STATIONS, true),
         'other_stations' => requestChoices('otherStations', STATIONS, count(STATIONS)),
         'station_accounts' => requestChoices('stationAccounts', STATIONS + ['none' => 'None'], count(STATIONS) + 1, true),
         'device' => requestField('device', 160, true),
         'android_version' => requestField('androidVersion', 48, true),
         'device_form_factor' => requestChoice('deviceFormFactor', DEVICE_FORM_FACTORS, true),
+        'tv_device' => requestField('tvDevice', 160),
+        'tv_platform_version' => requestField('tvPlatformVersion', 48),
+        'tv_device_class' => requestChoice('tvDeviceClass', TV_DEVICE_CLASSES),
+        'tv_remote_notes' => requestField('tvRemoteNotes', 500),
         'other_devices' => requestField('otherDevices', 500),
         'interests' => requestChoices('interests', TESTING_INTERESTS, count(TESTING_INTERESTS)),
         'network_capabilities' => requestChoices('networkCapabilities', NETWORK_CAPABILITIES, count(NETWORK_CAPABILITIES)),
@@ -241,6 +256,13 @@ function applicationFromRequest(): array
     if (!filter_var($application['email'], FILTER_VALIDATE_EMAIL) || $application['consent'] !== 'yes') {
         throw new InvalidArgumentException('Invalid application.');
     }
+    if ($application['products'] === []) {
+        throw new InvalidArgumentException('Choose at least one product.');
+    }
+    if (in_array('android_tv', $application['products'], true)
+        && ($application['tv_device'] === '' || $application['tv_platform_version'] === '' || $application['tv_device_class'] === null)) {
+        throw new InvalidArgumentException('Complete the Android TV device details.');
+    }
     if (in_array($application['primary_station'], array_keys(STATIONS), true)) {
         $application['other_stations'] = array_values(array_diff($application['other_stations'], [$application['primary_station']]));
     }
@@ -255,6 +277,7 @@ function coordinatorIntakeMessage(array $application): string
         'Display name: ' . $application['name'],
         'Google Play account email: ' . $application['email'],
         'Country or region: ' . ($application['country'] !== '' ? $application['country'] : 'Not provided'),
+        'Testing products: ' . labels($application['products'], TEST_PRODUCTS),
         'Primary station: ' . PRIMARY_STATIONS[$application['primary_station']],
         'Other familiar stations: ' . labels($application['other_stations'], STATIONS),
         'Existing station access (optional): ' . labels($application['station_accounts'], STATIONS + ['none' => 'None']),
@@ -262,6 +285,10 @@ function coordinatorIntakeMessage(array $application): string
         'Android version: ' . $application['android_version'],
         'Device form factor: ' . DEVICE_FORM_FACTORS[$application['device_form_factor']],
         'Other Android devices: ' . ($application['other_devices'] !== '' ? $application['other_devices'] : 'Not provided'),
+        'Android TV device: ' . ($application['tv_device'] !== '' ? $application['tv_device'] : 'Not provided'),
+        'Android TV / Google TV version: ' . ($application['tv_platform_version'] !== '' ? $application['tv_platform_version'] : 'Not provided'),
+        'Android TV device class: ' . ($application['tv_device_class'] !== null ? TV_DEVICE_CLASSES[$application['tv_device_class']] : 'Not provided'),
+        'Android TV remote/input notes: ' . ($application['tv_remote_notes'] !== '' ? $application['tv_remote_notes'] : 'Not provided'),
         'Testing interests: ' . labels($application['interests'], TESTING_INTERESTS),
         'Network capabilities: ' . labels($application['network_capabilities'], NETWORK_CAPABILITIES),
         'Audio/accessory capabilities: ' . labels($application['audio_capabilities'], AUDIO_CAPABILITIES),

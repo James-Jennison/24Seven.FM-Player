@@ -17,7 +17,7 @@ const tasks = registry.tasks;
 const current = tasks.filter((task) => task.state === "current");
 const future = tasks.filter((task) => task.state === "future");
 const retired = tasks.filter((task) => task.state === "retired");
-assert(current.length === 19 && future.length === 2 && retired.length === 2, "Queue task availability must match the canonical registry");
+assert(current.length === 25 && future.length === 2 && retired.length === 2, "Queue task availability must match the canonical registry");
 assert(!endpoint.includes("email_batches (\n            id INTEGER PRIMARY KEY,\n            tester_id"), "Existing email persistence must remain separate from task assignments");
 assert(endpoint.includes("CREATE TABLE IF NOT EXISTS tester_task_assignments"), "Queue must add the assignment table additively");
 assert(endpoint.includes("CREATE TABLE IF NOT EXISTS tester_onboarding"), "Queue must persist onboarding separately from enrollment and assignments");
@@ -92,7 +92,8 @@ assert(endpoint.includes("function testerTaskRecommendations(array $tasks, array
 assert(endpoint.includes("$recommendedTaskId") && endpoint.includes("data-use-recommended-task") && endpoint.includes("assignmentConfigurationPrefill($tester)"), "The top safe recommendation and registered device profile must prefill coordinator assignment review.");
 assert(endpoint.includes("function testerTaskInstructions(array $task): array") && endpoint.includes("'TT-08' => ['Browse and search the assigned request library"), "Every assignable task must restore task-specific tester instructions.");
 assert(client.includes('Tester instructions:') && client.includes('task-preview-instructions') && client.includes('Expected result:'), "Coordinator task preview must show the tester instructions and expected result before assignment.");
-assert(endpoint.includes("Focused work can be assigned only after the tester completes Profile & Device, Play Opt-In, and the First-Use Smoke Test."), "Task assignment must be blocked until all lifecycle evidence is recorded.");
+assert(endpoint.includes("function testerReadyForProductAssignment(PDO $database, array $tester, string $product): bool") && endpoint.includes("product-specific Play opt-in and first-use smoke test"), "Task assignment must be blocked until product-specific lifecycle evidence is recorded.");
+assert(endpoint.includes("CREATE TABLE IF NOT EXISTS tester_product_participation") && endpoint.includes("product TEXT NOT NULL"), "Product participation must be stored separately from the shared tester profile.");
 assert(endpoint.includes("UPDATE tester_task_assignments SET"), "Queue cannot update assignments");
 assert(endpoint.includes("DELETE FROM tester_task_assignments"), "Queue cannot remove assignments");
 assert(endpoint.includes("assignment_email_status"), "Assignment email handoff status is not persisted");

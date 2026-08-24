@@ -30,6 +30,7 @@ $application = [
     'name' => 'Example Tester',
     'email' => 'tester@example.test',
     'country' => 'United States',
+    'products' => ['mobile', 'android_tv'],
     'device' => 'Pixel Test',
     'android_version' => 'Android 16',
     'interests' => ['playback', 'network_recovery'],
@@ -38,6 +39,10 @@ $application = [
     'other_stations' => ['1980s'],
     'station_accounts' => ['none'],
     'device_form_factor' => 'phone',
+    'tv_device' => 'Example Google TV',
+    'tv_platform_version' => 'Android TV 14',
+    'tv_device_class' => 'streamer',
+    'tv_remote_notes' => 'D-pad remote',
     'other_devices' => '',
     'network_capabilities' => ['wifi'],
     'audio_capabilities' => ['device_speaker'],
@@ -56,6 +61,8 @@ expectAutoOnboarding(is_array($record), 'A newly stored application must be visi
 expectAutoOnboarding(str_starts_with($record['source_message_uid'], 'web:'), 'A public application must receive a non-mailbox source identifier.');
 expectAutoOnboarding($record['status'] === 'active' && $record['recruitment_source'] === 'testers_community', 'Roster status and approved recruitment attribution were not stored.');
 expectAutoOnboarding($record['onboarding_status'] === 'profile_complete' && $record['orientation_email_status'] === 'not_sent', 'Storage must not infer an invitation, orientation, opt-in, or installation.');
+$participation = $database->query('SELECT product, participation_status, device FROM tester_product_participation ORDER BY product')->fetchAll();
+expectAutoOnboarding(count($participation) === 2 && $participation[0]['product'] === 'android_tv' && $participation[0]['participation_status'] === 'applied', 'Mobile and Android TV participation must be stored separately without inferring opt-in or activation.');
 
 $second = storeTesterOnboardingApplication($database, $application);
 expectAutoOnboarding(!$second['created'] && $second['id'] === $first['id'], 'A browser retry must not create a duplicate tester.');

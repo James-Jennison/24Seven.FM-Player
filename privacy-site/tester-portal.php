@@ -418,6 +418,54 @@ function portalConfirmInitialSmokeTest(PDO $database, array $tester): void
     portalRedirect('?notice=' . rawurlencode('Your initial smoke-test confirmation is recorded. You are ready for a focused assignment.'));
 }
 
+function portalTvParticipation(PDO $database, int $testerId): ?array
+{
+    $statement = $database->prepare("SELECT * FROM tester_product_participation WHERE tester_id = ? AND product = 'android_tv'");
+    $statement->execute([$testerId]);
+    $row = $statement->fetch();
+    return is_array($row) ? $row : null;
+}
+
+function portalConfirmTvOptIn(PDO $database, array $tester): void
+{
+    if (($_POST['confirm_tv_opt_in'] ?? '') !== 'yes') throw new InvalidArgumentException('Confirm the completed Android TV Play opt-in before continuing.');
+    $participation = portalTvParticipation($database, (int) $tester['id']);
+    if ($participation === null || ($participation['participation_status'] ?? '') === 'paused') throw new InvalidArgumentException('Android TV participation is not active for this tester.');
+    $now = gmdate('c');
+    $database->prepare("UPDATE tester_product_participation SET play_opt_in_confirmed_at = COALESCE(play_opt_in_confirmed_at, ?), participation_status = CASE WHEN initial_smoke_test_confirmed_at IS NULL OR initial_smoke_test_confirmed_at = '' THEN 'invited' ELSE 'active' END, updated_at = ? WHERE tester_id = ? AND product = 'android_tv'")
+        ->execute([$now, $now, (int) $tester['id']]);
+    portalRedirect('?notice=' . rawurlencode('Your Android TV Google Play opt-in confirmation is recorded. Complete the TV first-use smoke test next.'));
+}
+
+function portalConfirmTvSmokeTest(PDO $database, array $tester): void
+{
+    if (($_POST['confirm_tv_smoke_test'] ?? '') !== 'yes') throw new InvalidArgumentException('Confirm the completed Android TV first-use smoke test before continuing.');
+    $participation = portalTvParticipation($database, (int) $tester['id']);
+    if ($participation === null || ($participation['play_opt_in_confirmed_at'] ?? '') === '') throw new InvalidArgumentException('Record Android TV Play opt-in before the TV smoke test.');
+    $now = gmdate('c');
+    $database->prepare("UPDATE tester_product_participation SET initial_smoke_test_confirmed_at = COALESCE(initial_smoke_test_confirmed_at, ?), participation_status = 'active', updated_at = ? WHERE tester_id = ? AND product = 'android_tv'")
+        ->execute([$now, $now, (int) $tester['id']]);
+    portalRedirect('?notice=' . rawurlencode('Your Android TV first-use smoke-test confirmation is recorded. You are ready for Android TV focused assignments.'));
+}
+
+function portalTvParticipationCard(PDO $database, array $tester): string
+{
+    $tv = portalTvParticipation($database, (int) $tester['id']);
+    if ($tv === null) return '';
+    $device = trim((string) ($tv['device'] ?? 'Android TV device'));
+    $version = trim((string) ($tv['platform_version'] ?? ''));
+    $optedIn = ($tv['play_opt_in_confirmed_at'] ?? '') !== '';
+    $smokeTested = ($tv['initial_smoke_test_confirmed_at'] ?? '') !== '';
+    $content = '<section class="task" style="margin-top:22px"><p class="eyebrow">Separate Android TV participation</p><h3>24Seven.FM TV · ' . e($device) . '</h3><p>Android TV / Google TV: ' . e($version !== '' ? $version : 'Not provided') . '. TV opt-in, first-use evidence, and focused assignments are separate from the mobile Player.</p>';
+    if (!$optedIn) {
+        return $content . '<p><a class="button secondary" href="https://play.google.com/apps/testing/com.codeframe78.twentyfourseven.tv">Open Google Play to install 24Seven.FM TV</a></p><form method="post"><input type="hidden" name="action" value="confirm_tv_opt_in"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><label><input style="width:auto" type="checkbox" name="confirm_tv_opt_in" value="yes" required> I completed Android TV Google Play opt-in with my registered account.</label><button class="button" type="submit">Record TV opt-in confirmation</button></form></section>';
+    }
+    if (!$smokeTested) {
+        return $content . '<p><strong>TV Play opt-in:</strong> self-confirmed. On the Play-installed TV build, launch the app, play one station, move focus with the D-pad, switch stations, open Queue or Recently Played, then return here.</p><form method="post"><input type="hidden" name="action" value="confirm_tv_smoke_test"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><label><input style="width:auto" type="checkbox" name="confirm_tv_smoke_test" value="yes" required> I completed this Android TV first-use smoke test. This is my own confirmation, not automated installation or activity evidence.</label><button class="button" type="submit">Record TV smoke-test confirmation</button></form></section>';
+    }
+    return $content . '<p class="notice"><strong>Android TV ready:</strong> your product-scoped opt-in and first-use smoke-test self-confirmations are recorded. The coordinator can now assign Android TV tasks and TV-PT cases.</p><p><a class="button secondary" href="https://dev.jamesjennison.net/tv/testing/">Open Android TV tester workspace</a></p></section>';
+}
+
 function portalRequestPrivacyAction(PDO $database, array $tester): void
 {
     $request = (string) ($_POST['privacy_request'] ?? '');
@@ -536,6 +584,7 @@ function portalRenderDashboard(PDO $database, array $tester, bool $adminPreview 
     $smokeTestAction = $optedIn && !$smokeTested
         ? '<section class="task" style="margin-top:22px"><p class="eyebrow">Short first-use check</p><h3>Initial smoke test</h3><p>On your Play-installed build: launch the Player, play one station for a few minutes, switch stations, briefly background playback and use Android media controls, then return to the Player. Report anything that failed or felt confusing.</p><form method="post"><input type="hidden" name="action" value="confirm_initial_smoke_test"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><label><input style="width:auto" type="checkbox" name="confirm_initial_smoke_test" value="yes" required> I completed this initial smoke test on my Play-installed build. This is my own confirmation, not automated installation or activity evidence.</label><button class="button" type="submit">Record smoke-test confirmation</button></form></section>'
         : '';
+    $tvParticipation = portalTvParticipationCard($database, $tester);
     $withdrawalRequestedAt = is_string($tester['withdrawal_requested_at'] ?? null) ? $tester['withdrawal_requested_at'] : '';
     $deletionRequestedAt = is_string($tester['deletion_requested_at'] ?? null) ? $tester['deletion_requested_at'] : '';
     $privacyAction = '<section class="card"><p class="eyebrow">Leaving the program</p><h2>Withdrawal and tester-record requests</h2><p class="muted">A withdrawal stops your participation. A deletion request asks the coordinator to remove or anonymize your private tester record under the program retention policy. Neither request affects a separate 24Seven.FM station account.</p>'
@@ -555,6 +604,7 @@ function portalRenderDashboard(PDO $database, array $tester, bool $adminPreview 
         $state = $assignment['task_status'] === 'blocked' ? 'blocked' : ($assignment['task_status'] === 'complete' ? '' : 'pending');
         $plan = implode('', array_map(static fn (string $step): string => '<li>' . e($step) . '</li>', portalAssignmentSteps($task, $assignment)));
         $caseAnchor = strtolower(str_replace('PT-', 'pt-', $task['ptIds'][0]));
+        $workspaceUrl = (string) ($task['workspaceUrl'] ?? 'https://dev.jamesjennison.net/tester-workspace/');
         $progress = assignmentReportProgress($database, (int) $assignment['id'], $task);
         $reviewSubmitted = is_string($assignment['submitted_for_review_at'] ?? null) && $assignment['submitted_for_review_at'] !== '';
         $progressText = count($progress['reported']) . ' of ' . count($progress['required']) . ' PT-case results submitted';
@@ -574,7 +624,7 @@ function portalRenderDashboard(PDO $database, array $tester, bool $adminPreview 
             }
             $reportCaseOptions .= '</optgroup>';
         }
-        $assignmentCards .= '<article class="task"><span class="pill ' . $state . '">' . e(ucwords(str_replace('_', ' ', $assignment['task_status']))) . '</span><h3 style="margin-top:10px">' . e($task['id'] . ' — ' . $task['title']) . '</h3><p class="task-plan-label">Complete and report</p><ol class="task-plan">' . $plan . '</ol><p><strong>PT cases:</strong> ' . e(implode(', ', $task['ptIds'])) . '<br><strong>Reporting:</strong> ' . e($progressText) . '.</p><a class="button secondary" href="https://dev.jamesjennison.net/tester-workspace/?task=' . rawurlencode($task['id']) . '#' . e($caseAnchor) . '">Open the detailed PT checklist</a>' . $reviewAction . '</article>';
+        $assignmentCards .= '<article class="task"><span class="pill ' . $state . '">' . e(ucwords(str_replace('_', ' ', $assignment['task_status']))) . '</span><h3 style="margin-top:10px">' . e($task['id'] . ' — ' . $task['title']) . '</h3><p class="task-plan-label">Complete and report</p><ol class="task-plan">' . $plan . '</ol><p><strong>Product:</strong> ' . e(TEST_PRODUCT_LABELS[(string) ($task['product'] ?? 'mobile')] ?? '24Seven.FM Player') . '<br><strong>PT cases:</strong> ' . e(implode(', ', $task['ptIds'])) . '<br><strong>Reporting:</strong> ' . e($progressText) . '.</p><a class="button secondary" href="' . e($workspaceUrl) . '?task=' . rawurlencode($task['id']) . '#' . e($caseAnchor) . '">Open the detailed PT checklist</a>' . $reviewAction . '</article>';
     }
     if ($assignmentCards === '') $assignmentCards = '<article class="task"><h3>No focused task yet</h3><p>Your coordinator will match an assignment to your coverage and available setup.</p></article>';
     $reportForm = $reportAssignmentOptions === ''
@@ -585,6 +635,7 @@ function portalRenderDashboard(PDO $database, array $tester, bool $adminPreview 
         . '<section class="card"><h2>Onboarding checklist</h2><div>' . implode('', array_map(static fn (array $step): string => '<div class="step ' . ($step[0] ? 'done' : '') . '"><span class="dot">' . ($step[0] ? '✓' : '○') . '</span><span><b>' . e($step[1]) . '</b><small>' . e($step[2]) . '</small></span></div>', $steps)) . '</div></section>'
         . '<div class="two"><section id="intake-profile" class="card"><p class="eyebrow">Profile &amp; Device · Steps 1–2 of 5</p><h2>Finish your tester profile</h2><p class="muted">Complete the guided profile and device coverage screens, then choose <strong>Finish Profile &amp; Continue to Install</strong>. That lets the coordinator match focused work to your setup.</p><form method="post"><input type="hidden" name="action" value="save_profile"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><label>Name</label><input name="display_name" maxlength="100" value="' . e($tester['display_name']) . '" required><label>Country or region</label><input name="country" maxlength="80" value="' . e($tester['country']) . '"><p class="muted small"><strong>Registered email:</strong> ' . e($tester['email']) . '<br>Email changes are reviewed by the coordinator because this address is your sign-in and Google Play eligibility identity.</p><label>Current device</label><input name="device" value="' . e($tester['device']) . '" required><label>Android version</label><input name="android_version" value="' . e($tester['android_version']) . '" required><label>Primary station</label>' . portalSelect('primary_station', PORTAL_PRIMARY_STATIONS, $tester['primary_station'], 'Choose a primary station') . '<label>Other familiar stations</label>' . portalCheckboxes('other_stations', PORTAL_STATIONS, listFromJson($tester['other_stations_json'])) . '<label>Device form factor</label>' . portalSelect('device_form_factor', PORTAL_DEVICE_TYPES, $tester['device_form_factor'], 'Choose a device type') . '<label>Other devices or configuration notes</label><textarea name="other_devices">' . e($tester['other_devices']) . '</textarea><label>Testing interests</label>' . portalCheckboxes('testing_interests', PORTAL_TESTING_INTERESTS, listFromJson($tester['interests_json'])) . '<label>Existing station access (optional; station names only)</label><p class="muted small">Guest testing does not require a 24Seven.FM account. Leave this clear or choose None; never create an account or enter credentials for this program.</p>' . portalCheckboxes('station_accounts', PORTAL_STATIONS + ['none' => 'None'], listFromJson($tester['station_accounts_json'])) . '<label>Network capabilities</label>' . portalCheckboxes('network_capabilities', PORTAL_NETWORK, listFromJson($tester['network_capabilities_json'])) . '<label>Audio/accessory capabilities</label>' . portalCheckboxes('audio_capabilities', PORTAL_AUDIO, listFromJson($tester['audio_capabilities_json'])) . '<label>Accessibility and alternative input</label>' . portalCheckboxes('accessibility_capabilities', PORTAL_ACCESSIBILITY, listFromJson($tester['accessibility_capabilities_json'])) . '<label>Testing comfort</label>' . portalSelect('testing_comfort', PORTAL_TESTING_COMFORT, $tester['testing_comfort'], 'Choose a testing comfort level') . '<label>Controlled-test preferences</label>' . portalCheckboxes('controlled_actions', PORTAL_CONTROLLED_ACTIONS, listFromJson($tester['controlled_actions_json'])) . '<label>Typical two-week availability</label>' . portalSelect('testing_availability', PORTAL_AVAILABILITY, $tester['testing_availability'], 'Choose availability') . '<label>Assignment notes or prior testing experience</label><textarea name="experience" maxlength="1200">' . e($tester['experience']) . '</textarea><button class="button" type="submit">Finish Profile &amp; Continue to Install</button></form>' . $optInAction . $smokeTestAction . '</section>'
         . '<section class="card"><p class="eyebrow">Active assignments</p><h2>Your focused testing work</h2><div class="grid" style="grid-template-columns:1fr">' . $assignmentCards . '</div></section></div>'
+        . ($tvParticipation === '' ? '' : '<section class="card"><p class="eyebrow">Product participation</p><h2>Android TV closed test</h2>' . $tvParticipation . '</section>')
         . '<section class="card"><p class="eyebrow">Task report</p><h2>Submit feedback for a focused task</h2><p class="muted">Submit one structured result for each assigned PT case, including Blocked when you cannot proceed. When every case is reported, submit the task for Coordinator review; only the Coordinator records the final task status. Do not include passwords, credentials, private messages, session information, or private screenshots.</p>' . $reportForm . ($reports === [] ? '' : '<h3 style="margin-top:24px">Recent reports</h3>' . implode('', array_map(static fn (array $report): string => '<p class="small"><span class="pill">' . e($report['outcome']) . '</span> ' . e($report['pt_case'] ?? 'PT case') . ' · ' . e(FEEDBACK_CATEGORIES[$report['category']] ?? FEEDBACK_CATEGORIES['other']) . ' · ' . e($report['subject']) . ' <span class="muted">' . e(portalHumanTimestamp((string) $report['created_at'])) . '</span></p>', $reports))) . '</section>' . portalChatPanel($database, $tester, $coordinatorName) . $privacyAction;
     if ($adminPreview) {
         $content = '<p class="notice admin-preview"><strong>Read-only coordinator preview.</strong> This is what the tester sees. Profile, opt-in, and report controls are disabled here; no tester session or data is changed. <a href="/private-tester-queue.php?tester=' . (int) $tester['id'] . '">Return to the coordinator workspace</a>.</p>' . str_replace(['<form method="post">', '</form>'], ['<form method="post"><fieldset disabled>', '</fieldset></form>'], $content);
@@ -625,6 +676,8 @@ try {
         if ($action === 'save_profile') portalSaveProfile($database, $tester, $config);
         if ($action === 'confirm_opt_in') portalConfirmOptIn($database, $tester);
         if ($action === 'confirm_initial_smoke_test') portalConfirmInitialSmokeTest($database, $tester);
+        if ($action === 'confirm_tv_opt_in') portalConfirmTvOptIn($database, $tester);
+        if ($action === 'confirm_tv_smoke_test') portalConfirmTvSmokeTest($database, $tester);
         if ($action === 'request_privacy_action') portalRequestPrivacyAction($database, $tester);
         if ($action === 'submit_feedback') portalSubmitFeedback($database, $tester);
         if ($action === 'submit_task_for_review') portalSubmitTaskForReview($database, $tester);

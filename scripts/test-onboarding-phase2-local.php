@@ -44,13 +44,24 @@ try {
     expectPhaseTwo(is_array($tester) && testerReadyForAssignment($tester) && applicationStage($tester) === 'active', 'Both self-confirmations must unlock focused assignment in the isolated staging database.');
     expectPhaseTwo(!testerNeedsSmokeTestReminder($tester), 'A smoke-test reminder must no longer be eligible after the tester self-report is recorded.');
 
+    $database->prepare("INSERT INTO tester_product_participation(tester_id, product, device, platform_version, device_class, input_notes, participation_status, created_at, updated_at) VALUES (1, 'android_tv', 'Example Google TV', 'Android TV 14', 'streamer', 'D-pad remote', 'applied', ?, ?)")
+        ->execute([gmdate('c'), gmdate('c')]);
+    expectPhaseTwo(!testerReadyForProductAssignment($database, $tester, 'android_tv'), 'Android TV work must remain unavailable until TV-specific self-confirmations are recorded.');
+    $database->prepare("UPDATE tester_product_participation SET play_opt_in_confirmed_at = ?, initial_smoke_test_confirmed_at = ?, participation_status = 'active', updated_at = ? WHERE tester_id = 1 AND product = 'android_tv'")
+        ->execute([$now ?? gmdate('c'), $now ?? gmdate('c'), gmdate('c')]);
+    expectPhaseTwo(testerReadyForProductAssignment($database, $tester, 'android_tv'), 'Android TV work must unlock only after TV-specific opt-in and smoke-test evidence.');
+
     $_POST = ['task_id' => 'TT-01', 'station_scope' => 'StreamingSoundtracks.com', 'configuration_scope' => 'Local stage device', 'coordinator_note' => 'Local-only smoke assignment'];
-    [$task, $station, $configuration, $note, $mutationAuthorized] = assignmentInput(taskRegistry(), $tester);
+    [$task, $station, $configuration, $note, $mutationAuthorized] = assignmentInput($database, taskRegistry(), $tester);
     $now = gmdate('c');
     $database->prepare("INSERT INTO tester_task_assignments(tester_id, task_id, task_status, station_scope, configuration_scope, coordinator_note, mutation_authorized, created_at, updated_at) VALUES (1, ?, 'assigned', ?, ?, ?, ?, ?, ?)")
         ->execute([$task['id'], $station, $configuration, $note, $mutationAuthorized, $now, $now]);
     $assignmentId = (int) $database->lastInsertId();
     expectPhaseTwo($assignmentId > 0, 'A ready local tester must receive a focused task assignment.');
+
+    $_POST = ['task_id' => 'TV-TT-01', 'station_scope' => 'Network-wide / not station-specific', 'configuration_scope' => 'Example Google TV (Android TV 14)', 'coordinator_note' => 'Local-only TV assignment'];
+    [$tvTask] = assignmentInput($database, taskRegistry(), $tester);
+    expectPhaseTwo($tvTask['product'] === 'android_tv' && $tvTask['ptIds'] === ['TV-PT-01'], 'A TV-ready tester must receive only product-scoped Android TV PT work.');
 
     foreach ($task['ptIds'] as $ptCase) {
         $database->prepare("INSERT INTO tester_feedback(tester_id, assignment_id, subject, details, outcome, category, pt_case, created_at) VALUES (1, ?, ?, 'Local-only per-case result.', 'pass', 'playback', ?, ?)")

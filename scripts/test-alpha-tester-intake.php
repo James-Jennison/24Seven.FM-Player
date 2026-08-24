@@ -28,12 +28,17 @@ function validApplication(): array
         'name' => 'Example Tester',
         'email' => 'tester@example.test',
         'country' => 'United States',
+        'products' => ['mobile'],
         'primaryStation' => 'sst',
         'otherStations' => ['sst', '1980s', '1980s'],
         'stationAccounts' => ['sst', 'none'],
         'device' => 'Pixel Test',
         'androidVersion' => 'Android 16',
         'deviceFormFactor' => 'phone',
+        'tvDevice' => '',
+        'tvPlatformVersion' => '',
+        'tvDeviceClass' => '',
+        'tvRemoteNotes' => '',
         'otherDevices' => 'Tablet test device',
         'interests' => ['playback', 'network_recovery', 'playback'],
         'networkCapabilities' => ['wifi', 'network_handoff'],
@@ -57,6 +62,14 @@ expectIntake($application['audio_capabilities'] === ['none'], 'None must be excl
 expectIntake($application['accessibility_capabilities'] === ['none'], 'None must be exclusive for accessibility capabilities.');
 expectIntake($application['controlled_actions'] === ['none'], 'None must be exclusive for controlled actions.');
 expectIntake($application['interests'] === ['playback', 'network_recovery'], 'Duplicate checkbox values must normalize.');
+expectIntake($application['products'] === ['mobile'], 'Testing products must retain their canonical IDs.');
+
+$_POST = validApplication();
+$_POST['products'] = ['android_tv'];
+$_POST['tvDevice'] = 'Example Google TV';
+$_POST['tvPlatformVersion'] = 'Android TV 14';
+$_POST['tvDeviceClass'] = 'streamer';
+expectIntake(applicationFromRequest()['products'] === ['android_tv'], 'Android TV-only applications must be accepted with TV device coverage.');
 
 expectIntake(turnstileVerificationAccepted(['success' => true, 'action' => TURNSTILE_ACTION, 'hostname' => TURNSTILE_HOSTNAME]), 'A matching Turnstile verification must be accepted.');
 expectIntake(!turnstileVerificationAccepted(['success' => true, 'action' => 'turnstile-test', 'hostname' => TURNSTILE_HOSTNAME]), 'A Turnstile action mismatch must be rejected.');
@@ -87,6 +100,9 @@ $_POST = validApplication();
 unset($_POST['deviceFormFactor']);
 expectInvalid(static fn (): array => applicationFromRequest(), 'Device form factor must be required.');
 $_POST = validApplication();
+$_POST['products'] = ['android_tv'];
+expectInvalid(static fn (): array => applicationFromRequest(), 'Android TV applications must require TV device coverage.');
+$_POST = validApplication();
 unset($_POST['testingComfort']);
 expectInvalid(static fn (): array => applicationFromRequest(), 'Testing comfort must be required.');
 $_POST = validApplication();
@@ -98,7 +114,7 @@ expectInvalid(static fn (): array => applicationFromRequest(), 'Assignment notes
 
 $_POST = validApplication();
 $message = coordinatorIntakeMessage(applicationFromRequest());
-foreach (['Primary station:', 'Other familiar stations:', 'Existing station access (optional):', 'Device form factor:', 'Other Android devices:', 'Network capabilities:', 'Audio/accessory capabilities:', 'Accessibility/alternative-input capabilities:', 'Testing comfort level:', 'Controlled-action preferences:', 'Two-week availability:', 'Assignment notes:'] as $label) {
+foreach (['Testing products:', 'Primary station:', 'Other familiar stations:', 'Existing station access (optional):', 'Device form factor:', 'Other Android devices:', 'Android TV device:', 'Network capabilities:', 'Audio/accessory capabilities:', 'Accessibility/alternative-input capabilities:', 'Testing comfort level:', 'Controlled-action preferences:', 'Two-week availability:', 'Assignment notes:'] as $label) {
     expectIntake(str_contains($message, $label), "Coordinator intake email is missing {$label}");
 }
 expectIntake(str_contains($message, 'Recruitment source: Direct / project site'), 'Coordinator intake email is missing validated recruitment attribution.');
@@ -125,7 +141,7 @@ $form = file_get_contents(dirname(__DIR__) . '/privacy-site/product-testing/inde
 expectIntake(is_string($form), 'Unable to inspect the tester-interest form.');
 expectIntake(FORM_ORIGIN . FALLBACK_LOCATION . '#alpha-tester-interest' === 'https://player.jamesjennison.net/product-testing/#alpha-tester-interest', 'The alpha-tester application endpoint must remain anchored to the canonical Player route.');
 expectIntake(substr_count($form, 'href="{{ site.alpha_tester_application_url }}"') === 2, 'The Tester Hub application links must use the canonical Player endpoint.');
-foreach (['<fieldset data-application-step="identity"', 'What is your primary 24Seven.FM station?', 'Guest testing does not require a 24Seven.FM station account.', 'Existing 24Seven.FM station access', 'name="primaryStation" required', 'name="deviceFormFactor" required', 'name="testingComfort" value="readonly" required', 'do not create an account or enter your username, password, security answer, CAPTCHA answer, or any other login information.', 'name="company"', 'name="consent" value="yes" required'] as $needle) {
+foreach (['<fieldset data-application-step="identity"', 'What is your primary 24Seven.FM station?', 'Guest testing does not require a 24Seven.FM station account.', 'Existing 24Seven.FM station access', 'name="products[]" value="android_tv"', 'name="tvDevice"', 'name="primaryStation" required', 'name="deviceFormFactor" required', 'name="testingComfort" value="readonly" required', 'do not create an account or enter your username, password, security answer, CAPTCHA answer, or any other login information.', 'name="company"', 'name="consent" value="yes" required'] as $needle) {
     expectIntake(str_contains($form, $needle), "Form contract is missing {$needle}");
 }
 expectIntake(str_contains($form, 'name="recruitmentSource" value="direct" data-recruitment-source'), 'Form must retain a safe direct-recruitment fallback.');

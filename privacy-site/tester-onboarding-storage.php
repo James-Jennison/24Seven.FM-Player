@@ -57,7 +57,22 @@ function testerOnboardingSchema(PDO $database): void
             testing_comfort TEXT,
             controlled_actions_json TEXT NOT NULL DEFAULT \'[]\',
             testing_availability TEXT,
-            recruitment_source TEXT NOT NULL DEFAULT \'direct\'
+            recruitment_source TEXT NOT NULL DEFAULT \'direct\',
+            products_json TEXT NOT NULL DEFAULT \'["mobile"]\'
+        );
+        CREATE TABLE IF NOT EXISTS tester_product_participation (
+            tester_id INTEGER NOT NULL REFERENCES testers(id) ON DELETE CASCADE,
+            product TEXT NOT NULL CHECK(product IN (\'mobile\', \'android_tv\')),
+            device TEXT NOT NULL,
+            platform_version TEXT NOT NULL,
+            device_class TEXT NOT NULL,
+            input_notes TEXT NOT NULL DEFAULT \'\',
+            participation_status TEXT NOT NULL DEFAULT \'applied\' CHECK(participation_status IN (\'applied\', \'reviewed\', \'invited\', \'active\', \'paused\')),
+            play_opt_in_confirmed_at TEXT,
+            initial_smoke_test_confirmed_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(tester_id, product)
         );
         CREATE TABLE IF NOT EXISTS tester_onboarding (
             tester_id INTEGER PRIMARY KEY REFERENCES testers(id) ON DELETE CASCADE,
@@ -90,6 +105,7 @@ function testerOnboardingSchema(PDO $database): void
         'controlled_actions_json' => "TEXT NOT NULL DEFAULT '[]'",
         'testing_availability' => 'TEXT',
         'recruitment_source' => "TEXT NOT NULL DEFAULT 'direct'",
+        'products_json' => "TEXT NOT NULL DEFAULT '[\"mobile\"]'",
     ] as $column => $definition) {
         if (!in_array($column, $testerColumns, true)) {
             $database->exec("ALTER TABLE testers ADD COLUMN {$column} {$definition}");
@@ -131,7 +147,7 @@ function storeTesterOnboardingApplication(PDO $database, array $application): ar
     $profileComplete = $application['testing_availability'] !== null;
     $database->beginTransaction();
     try {
-        $insert = $database->prepare("INSERT INTO testers(source_message_uid, received_at, display_name, email, country, device, android_version, interests_json, experience, status, imported_at, primary_station, other_stations_json, station_accounts_json, device_form_factor, other_devices, network_capabilities_json, audio_capabilities_json, accessibility_capabilities_json, testing_comfort, controlled_actions_json, testing_availability, recruitment_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING");
+        $insert = $database->prepare("INSERT INTO testers(source_message_uid, received_at, display_name, email, country, device, android_version, interests_json, experience, status, imported_at, primary_station, other_stations_json, station_accounts_json, device_form_factor, other_devices, network_capabilities_json, audio_capabilities_json, accessibility_capabilities_json, testing_comfort, controlled_actions_json, testing_availability, recruitment_source, products_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING");
         $insert->execute([
             $sourceId,
             $now,
@@ -155,6 +171,7 @@ function storeTesterOnboardingApplication(PDO $database, array $application): ar
             json_encode($application['controlled_actions'], JSON_THROW_ON_ERROR),
             $application['testing_availability'],
             $application['recruitment_source'],
+            json_encode($application['products'], JSON_THROW_ON_ERROR),
         ]);
         $created = $insert->rowCount() === 1;
 
@@ -168,6 +185,20 @@ function storeTesterOnboardingApplication(PDO $database, array $application): ar
         if ($created) {
             $onboarding = $database->prepare('INSERT INTO tester_onboarding(tester_id, onboarding_status, coordinator_note, orientation_email_status, orientation_email_attempted_at, orientation_email_attempts, updated_at) VALUES (?, ?, \'\', \'not_sent\', NULL, 0, ?)');
             $onboarding->execute([(int) $id, $profileComplete ? 'profile_complete' : 'profile_pending', $now]);
+        }
+        $participation = $database->prepare("INSERT INTO tester_product_participation(tester_id, product, device, platform_version, device_class, input_notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tester_id, product) DO NOTHING");
+        foreach ($application['products'] as $product) {
+            $isTv = $product === 'android_tv';
+            $participation->execute([
+                (int) $id,
+                $product,
+                $isTv ? $application['tv_device'] : $application['device'],
+                $isTv ? $application['tv_platform_version'] : $application['android_version'],
+                $isTv ? (string) $application['tv_device_class'] : $application['device_form_factor'],
+                $isTv ? $application['tv_remote_notes'] : $application['other_devices'],
+                $now,
+                $now,
+            ]);
         }
         $database->commit();
         return ['id' => (int) $id, 'created' => $created];

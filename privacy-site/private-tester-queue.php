@@ -68,6 +68,10 @@ const STATION_SCOPES = [
     'Death.FM',
     'Entranced.FM',
 ];
+const TEST_PRODUCT_LABELS = [
+    'mobile' => '24Seven.FM Player for Android mobile',
+    'android_tv' => '24Seven.FM TV for Android TV / Google TV',
+];
 
 ini_set('display_errors', '0');
 
@@ -222,6 +226,20 @@ function database(array $config): PDO
             rejected_at TEXT,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS tester_product_participation (
+            tester_id INTEGER NOT NULL REFERENCES testers(id) ON DELETE CASCADE,
+            product TEXT NOT NULL CHECK(product IN (\'mobile\', \'android_tv\')),
+            device TEXT NOT NULL,
+            platform_version TEXT NOT NULL,
+            device_class TEXT NOT NULL,
+            input_notes TEXT NOT NULL DEFAULT \'\',
+            participation_status TEXT NOT NULL DEFAULT \'applied\' CHECK(participation_status IN (\'applied\', \'reviewed\', \'invited\', \'active\', \'paused\')),
+            play_opt_in_confirmed_at TEXT,
+            initial_smoke_test_confirmed_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(tester_id, product)
+        );
         CREATE TABLE IF NOT EXISTS tester_portal_tokens (
             id INTEGER PRIMARY KEY,
             tester_id INTEGER NOT NULL REFERENCES testers(id) ON DELETE CASCADE,
@@ -302,6 +320,10 @@ function database(array $config): PDO
     if (!in_array('play_opt_in_confirmed_at', $onboardingColumns, true)) {
         $database->exec('ALTER TABLE tester_onboarding ADD COLUMN play_opt_in_confirmed_at TEXT');
     }
+    $testerColumns = array_column($database->query('PRAGMA table_info(testers)')->fetchAll(), 'name');
+    if (!in_array('products_json', $testerColumns, true)) {
+        $database->exec("ALTER TABLE testers ADD COLUMN products_json TEXT NOT NULL DEFAULT '[\"mobile\"]'");
+    }
     if (!in_array('initial_smoke_test_confirmed_at', $onboardingColumns, true)) {
         $database->exec('ALTER TABLE tester_onboarding ADD COLUMN initial_smoke_test_confirmed_at TEXT');
     }
@@ -359,6 +381,9 @@ function database(array $config): PDO
             $database->exec("ALTER TABLE testers ADD COLUMN {$column} {$definition}");
         }
     }
+    // Existing records predate product-scoped participation. They remain mobile
+    // participants only; no record is inferred for Android TV.
+    $database->exec("INSERT OR IGNORE INTO tester_product_participation(tester_id, product, device, platform_version, device_class, input_notes, participation_status, play_opt_in_confirmed_at, initial_smoke_test_confirmed_at, created_at, updated_at) SELECT testers.id, 'mobile', testers.device, testers.android_version, COALESCE(testers.device_form_factor, 'other'), COALESCE(testers.other_devices, ''), CASE WHEN onboarding.onboarding_status = 'paused' THEN 'paused' WHEN onboarding.play_opt_in_confirmed_at IS NOT NULL AND onboarding.initial_smoke_test_confirmed_at IS NOT NULL THEN 'active' ELSE 'applied' END, onboarding.play_opt_in_confirmed_at, onboarding.initial_smoke_test_confirmed_at, testers.received_at, onboarding.updated_at FROM testers LEFT JOIN tester_onboarding AS onboarding ON onboarding.tester_id = testers.id WHERE testers.status = 'active' AND (testers.products_json IS NULL OR testers.products_json = '' OR testers.products_json LIKE '%mobile%')");
     // Preserve the exact content and recipient outcomes of already-dispatched
     // coordinator batches before new mail types start using the common archive.
     $database->exec("INSERT OR IGNORE INTO tester_mail_archive (tester_id, batch_id, message_type, subject, body, body_html, handoff_status, prepared_at, attempted_at)
@@ -799,7 +824,7 @@ function taskRegistry(): array
         }
         $tasks[$task['id']] = $task;
     }
-    if (count($tasks) !== 23) {
+    if ($tasks === []) {
         throw new RuntimeException('The Tester Task registry is incomplete.');
     }
     return $tasks;
@@ -1010,6 +1035,18 @@ function taskAllowsGuestTester(array $task): bool
     return ($task['guestEligible'] ?? false) === true;
 }
 
+function testerReadyForProductAssignment(PDO $database, array $tester, string $product): bool
+{
+    if ($product === 'mobile') return testerReadyForAssignment($tester);
+    $statement = $database->prepare("SELECT participation_status, play_opt_in_confirmed_at, initial_smoke_test_confirmed_at FROM tester_product_participation WHERE tester_id = ? AND product = ?");
+    $statement->execute([(int) $tester['id'], $product]);
+    $participation = $statement->fetch();
+    return is_array($participation)
+        && ($participation['participation_status'] ?? '') !== 'paused'
+        && ($participation['play_opt_in_confirmed_at'] ?? '') !== ''
+        && ($participation['initial_smoke_test_confirmed_at'] ?? '') !== '';
+}
+
 /**
  * Produces advisory, coordinator-only task matches from the coverage a tester
  * chose to provide. Reported account access remains subject to coordinator
@@ -1034,7 +1071,7 @@ function testerTaskRecommendations(array $tasks, array $tester): array
 
     $add = static function (string $taskId, int $score, array $reasons) use (&$recommendations, $tasks, $guest): void {
         $task = $tasks[$taskId] ?? null;
-        if (!is_array($task) || ($task['state'] ?? '') !== 'current' || ($guest && !taskAllowsGuestTester($task))) return;
+        if (!is_array($task) || ($task['state'] ?? '') !== 'current' || ($task['product'] ?? 'mobile') !== 'mobile' || ($guest && !taskAllowsGuestTester($task))) return;
         $recommendations[$taskId] = ['task' => $task, 'score' => $score, 'reasons' => $reasons];
     };
 
@@ -1389,7 +1426,7 @@ function testerId(): int
     return $id;
 }
 
-function assignmentInput(array $tasks, array $tester): array
+function assignmentInput(PDO $database, array $tasks, array $tester): array
 {
     $taskId = strtoupper(trim((string) ($_POST['task_id'] ?? '')));
     $task = $tasks[$taskId] ?? null;
@@ -1398,6 +1435,13 @@ function assignmentInput(array $tasks, array $tester): array
     }
     if (($task['state'] ?? '') !== 'current') {
         throw new InvalidArgumentException('Future / Blocked Tester Tasks cannot be assigned.');
+    }
+    $product = (string) ($task['product'] ?? 'mobile');
+    if (!isset(TEST_PRODUCT_LABELS[$product])) {
+        throw new InvalidArgumentException('This Tester Task has no valid product scope.');
+    }
+    if (!testerReadyForProductAssignment($database, $tester, $product)) {
+        throw new InvalidArgumentException('This tester has not completed the product-specific Play opt-in and first-use smoke test for the selected task.');
     }
     if (isGuestTester($tester) && !taskAllowsGuestTester($task)) {
         throw new InvalidArgumentException('Guest testers can receive only the account-free Guest testing tasks.');
@@ -1427,6 +1471,7 @@ function assignmentMessage(array $task, array $assignment): string
     $lines = [
         '24Seven.FM Player testing assignment',
         $task['id'] . ' — ' . $task['title'],
+        'Product: ' . (TEST_PRODUCT_LABELS[(string) ($task['product'] ?? 'mobile')] ?? '24Seven.FM Player'),
         'PT cases: ' . implode(', ', $task['ptIds']),
         'Scope: ' . ($assignment['station_scope'] !== '' ? $assignment['station_scope'] : 'Network-wide / not station-specific'),
     ];
@@ -1442,7 +1487,8 @@ function assignmentMessage(array $task, array $assignment): string
     if ($assignment['coordinator_note'] !== '') {
         $lines[] = 'Coordinator note: ' . $assignment['coordinator_note'];
     }
-    $lines[] = 'Task cases: https://player.jamesjennison.net/product-testing/?task=' . rawurlencode($task['id']);
+    $workspaceUrl = (string) ($task['workspaceUrl'] ?? 'https://dev.jamesjennison.net/tester-workspace/');
+    $lines[] = 'Task cases: ' . $workspaceUrl . '?task=' . rawurlencode($task['id']);
     $lines[] = 'Submit one result for each PT case.';
     return implode("\n", $lines);
 }
@@ -2360,10 +2406,7 @@ try {
             if ($tester === false) {
                 throw new InvalidArgumentException('The tester is no longer active. Refresh the queue and try again.');
             }
-            if (!testerReadyForAssignment($tester)) {
-                throw new InvalidArgumentException('Focused work can be assigned only after the tester completes Profile & Device, Play Opt-In, and the First-Use Smoke Test.');
-            }
-            [$task, $station, $configuration, $note, $mutationAuthorized] = assignmentInput(taskRegistry(), $tester);
+            [$task, $station, $configuration, $note, $mutationAuthorized] = assignmentInput($database, taskRegistry(), $tester);
             $insert = $database->prepare('INSERT INTO tester_task_assignments(tester_id, task_id, task_status, station_scope, configuration_scope, coordinator_note, mutation_authorized, created_at, updated_at) VALUES (?, ?, \'assigned\', ?, ?, ?, ?, ?, ?)');
             $now = gmdate('c');
             $insert->execute([$testerId, $task['id'], $station, $configuration, $note, $mutationAuthorized, $now, $now]);

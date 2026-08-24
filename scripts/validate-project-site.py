@@ -22,6 +22,7 @@ EXPECTED_PAGES = {
     "/dev/": "dev/index.html",
     "/dev/development/": "dev/development/index.html",
     "/dev/tv/": "dev/tv/index.html",
+    "/dev/tv/testing/": "dev/tv/testing/index.html",
     "/dev/testing/": "dev/testing/index.html",
     "/dev/tester-workspace/": "dev/tester-workspace/index.html",
     "/dev/roadmap/": "dev/roadmap/index.html",

@@ -9,7 +9,7 @@ section: product-testing
   <div>
     <p class="eyebrow">A small, listener-first program</p>
     <h1>Help shape the Player.</h1>
-    <p class="page-lede">Apply to join the Closed Alpha with the Android device and stations you know best. Already invited? Use the tester sign-in portal for your assigned work.</p>
+    <p class="page-lede">Apply to join the Closed Alpha with the Android mobile and/or Android TV device you know best. One tester profile can cover either product, with separate Play eligibility and assignments.</p>
     <div class="actions">
       <a class="button primary" href="{{ site.alpha_tester_application_url }}">Apply to join</a>
       <a class="button secondary" href="https://player.jamesjennison.net/tester-portal.php">Developer / Tester Sign In <span aria-hidden="true">↗</span></a>
@@ -20,7 +20,7 @@ section: product-testing
     <strong>Closed Alpha</strong>
     <dl>
       <div><dt>Stations</dt><dd>5</dd></div>
-      <div><dt>Platform</dt><dd>Android</dd></div>
+      <div><dt>Platforms</dt><dd>Mobile + TV</dd></div>
       <div><dt>Admission</dt><dd>Coverage-led</dd></div>
     </dl>
   </aside>
@@ -102,6 +102,14 @@ section: product-testing
 
       <fieldset data-application-step="device" data-application-step-title="Android setup">
         <legend>Your Android setup</legend>
+        <fieldset class="nested-fieldset">
+          <legend>Which product(s) would you like to test? <span aria-hidden="true">*</span></legend>
+          <p class="form-helper">One application can cover mobile, Android TV, or both. Play opt-in and focused assignments remain separate for each product.</p>
+          <div class="choice-grid">
+            <label><input type="checkbox" name="products[]" value="mobile"> 24Seven.FM Player for Android mobile</label>
+            <label><input type="checkbox" name="products[]" value="android_tv"> 24Seven.FM TV for Android TV / Google TV</label>
+          </div>
+        </fieldset>
         <div class="form-grid">
           <div class="form-field">
             <label for="tester-device">Android device model <span aria-hidden="true">*</span></label>
@@ -127,6 +135,15 @@ section: product-testing
             <input id="tester-other-devices" name="otherDevices" autocomplete="off" maxlength="500" placeholder="For example: Pixel Tablet on Android 16, Galaxy S22 on Android 15">
           </div>
         </div>
+        <fieldset class="nested-fieldset">
+          <legend>Android TV / Google TV setup <small>Required only if you selected Android TV above</small></legend>
+          <div class="form-grid">
+            <div class="form-field"><label for="tester-tv-device">TV device model</label><input id="tester-tv-device" name="tvDevice" maxlength="160" placeholder="For example, Chromecast with Google TV 4K or Sony BRAVIA X90L"></div>
+            <div class="form-field"><label for="tester-tv-version">Android TV / Google TV version</label><input id="tester-tv-version" name="tvPlatformVersion" maxlength="48" placeholder="For example, Android TV 14"></div>
+            <div class="form-field"><label for="tester-tv-class">TV device type</label><select id="tester-tv-class" name="tvDeviceClass"><option value="">Choose a TV device type</option><option value="television">Smart TV with Android TV / Google TV</option><option value="streamer">Streaming device / dongle</option><option value="set_top_box">Set-top box</option><option value="other">Other Android TV device</option></select></div>
+            <div class="form-field"><label for="tester-tv-remote">Remote, keyboard, switch, or audio setup <small>Optional</small></label><input id="tester-tv-remote" name="tvRemoteNotes" maxlength="500" placeholder="For example, included D-pad remote, HDMI receiver, Bluetooth keyboard, TalkBack"></div>
+          </div>
+        </fieldset>
       </fieldset>
 
       <fieldset data-application-step="coverage" data-application-step-title="What you can test">
