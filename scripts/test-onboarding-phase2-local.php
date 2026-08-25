@@ -47,8 +47,13 @@ try {
     $database->prepare("INSERT INTO tester_product_participation(tester_id, product, device, platform_version, device_class, input_notes, participation_status, created_at, updated_at) VALUES (1, 'android_tv', 'Example Google TV', 'Android TV 14', 'streamer', 'D-pad remote', 'applied', ?, ?)")
         ->execute([gmdate('c'), gmdate('c')]);
     expectPhaseTwo(!testerReadyForProductAssignment($database, $tester, 'android_tv'), 'Android TV work must remain unavailable until TV-specific self-confirmations are recorded.');
-    $database->prepare("UPDATE tester_product_participation SET play_opt_in_confirmed_at = ?, initial_smoke_test_confirmed_at = ?, participation_status = 'active', updated_at = ? WHERE tester_id = 1 AND product = 'android_tv'")
-        ->execute([$now ?? gmdate('c'), $now ?? gmdate('c'), gmdate('c')]);
+    $database->prepare("UPDATE tester_product_participation SET play_opt_in_confirmed_at = ?, participation_status = 'invited', updated_at = ? WHERE tester_id = 1 AND product = 'android_tv'")
+        ->execute([$now ?? gmdate('c'), gmdate('c')]);
+    expectPhaseTwo(testerNeedsTvSmokeTestReminder($database, $tester), 'An Android TV tester with opt-in but no TV smoke-test self-report must be eligible for the product-specific Coordinator reminder.');
+    $tvReminderMessage = tvSmokeTestReminderMessage($tester);
+    expectPhaseTwo(str_contains($tvReminderMessage, 'Android TV first-use smoke test') && str_contains($tvReminderMessage, 'Queue or Recently Played') && str_contains($tvReminderMessage, 'tester-portal.php'), 'The TV reminder must direct the tester through the TV-specific smoke-test flow.');
+    $database->prepare("UPDATE tester_product_participation SET initial_smoke_test_confirmed_at = ?, participation_status = 'active', updated_at = ? WHERE tester_id = 1 AND product = 'android_tv'")
+        ->execute([$now ?? gmdate('c'), gmdate('c')]);
     expectPhaseTwo(testerReadyForProductAssignment($database, $tester, 'android_tv'), 'Android TV work must unlock only after TV-specific opt-in and smoke-test evidence.');
 
     $_POST = ['task_id' => 'TT-01', 'station_scope' => 'StreamingSoundtracks.com', 'configuration_scope' => 'Local stage device', 'coordinator_note' => 'Local-only smoke assignment'];

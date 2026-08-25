@@ -1035,13 +1035,19 @@ function taskAllowsGuestTester(array $task): bool
     return ($task['guestEligible'] ?? false) === true;
 }
 
+function testerProductParticipation(PDO $database, int $testerId, string $product): ?array
+{
+    $statement = $database->prepare('SELECT product, device, platform_version, device_class, input_notes, participation_status, play_opt_in_confirmed_at, initial_smoke_test_confirmed_at FROM tester_product_participation WHERE tester_id = ? AND product = ?');
+    $statement->execute([$testerId, $product]);
+    $participation = $statement->fetch();
+    return is_array($participation) ? $participation : null;
+}
+
 function testerReadyForProductAssignment(PDO $database, array $tester, string $product): bool
 {
     if ($product === 'mobile') return testerReadyForAssignment($tester);
-    $statement = $database->prepare("SELECT participation_status, play_opt_in_confirmed_at, initial_smoke_test_confirmed_at FROM tester_product_participation WHERE tester_id = ? AND product = ?");
-    $statement->execute([(int) $tester['id'], $product]);
-    $participation = $statement->fetch();
-    return is_array($participation)
+    $participation = testerProductParticipation($database, (int) $tester['id'], $product);
+    return $participation !== null
         && ($participation['participation_status'] ?? '') !== 'paused'
         && ($participation['play_opt_in_confirmed_at'] ?? '') !== ''
         && ($participation['initial_smoke_test_confirmed_at'] ?? '') !== '';
@@ -1311,6 +1317,24 @@ function saveOnboarding(PDO $database, int $testerId, string $status, string $no
 
 function onboardingMessage(array $tester): string
 {
+    $products = listFromJson(is_string($tester['products_json'] ?? null) ? $tester['products_json'] : null);
+    if (in_array('android_tv', $products, true)) {
+        $source = (string) ($tester['recruitment_source'] ?? 'direct');
+        $providerNote = $source === 'testers_community'
+            ? "Your Testers Community enrollment controls the Google Play list; this coordinator profile does not import that list or prove access.\n"
+            : '';
+        return 'Hi ' . $tester['display_name'] . ",\n\n"
+            . "Welcome to the 24Seven.FM TV Android TV / Google TV Closed Test. Your device profile is complete, and the TV readiness flow is separate from the mobile Player.\n\n"
+            . $providerNote
+            . "1. Use the Android TV Google Play opt-in link supplied for this TV track with the same registered Google account.\n"
+            . "2. Open your tester portal at https://player.jamesjennison.net/tester-portal.php and record the Android TV opt-in only after you complete it.\n"
+            . "3. On the Play-installed TV build, launch the app, play one station, move focus with the D-pad, switch stations, and open Queue or Recently Played. Then record the TV first-use smoke-test self-confirmation.\n"
+            . "4. After both TV self-confirmations, use only the focused TV Tester Tasks and TV-PT cases assigned by the coordinator.\n"
+            . "5. Report the TV device model, Android TV / Google TV version, input setup, steps, and outcome.\n\n"
+            . "Android TV or Google TV hardware with a D-pad remote or equivalent input is required. Do not test this TV campaign on a phone. These are self-confirmations, not automated installation or activity evidence.\n\n"
+            . "Please do not send passwords, usernames, security answers, CAPTCHA answers, session information, or screenshots containing private information.\n\n"
+            . "Thank you,\n24Seven.FM Player Testing Team";
+    }
     return 'Hi ' . $tester['display_name'] . ",\n\n"
         . "Welcome to the 24Seven.FM Player Google Play Closed Test. The Player is an independently developed, unofficial player for the 24Seven.FM network of internet radio stations. Your tester profile is complete, and you are ready for the next step.\n\n"
         . "1. Join the Android test from the project’s Google Play testing link when your Play access is granted.\n"
@@ -1331,6 +1355,15 @@ function testerNeedsSmokeTestReminder(array $tester): bool
         && (!is_string($tester['initial_smoke_test_confirmed_at'] ?? null) || $tester['initial_smoke_test_confirmed_at'] === '');
 }
 
+function testerNeedsTvSmokeTestReminder(PDO $database, array $tester): bool
+{
+    $tv = testerProductParticipation($database, (int) $tester['id'], 'android_tv');
+    return $tv !== null
+        && ($tv['participation_status'] ?? '') !== 'paused'
+        && ($tv['play_opt_in_confirmed_at'] ?? '') !== ''
+        && ($tv['initial_smoke_test_confirmed_at'] ?? '') === '';
+}
+
 function smokeTestReminderMessage(array $tester): string
 {
     return 'Hi ' . $tester['display_name'] . ",\n\n"
@@ -1346,6 +1379,18 @@ function smokeTestReminderMessage(array $tester): string
         . "Thank you,\n24Seven.FM Player Testing Team";
 }
 
+function tvSmokeTestReminderMessage(array $tester): string
+{
+    return 'Hi ' . $tester['display_name'] . ",\n\n"
+        . "Your Android TV Google Play opt-in is recorded. Complete the separate Android TV first-use smoke test in your tester portal before the coordinator can assign TV Tester Tasks.\n\n"
+        . "On the Play-installed TV build:\n"
+        . "1. Launch 24Seven.FM TV and play one station.\n"
+        . "2. Move focus with the D-pad, switch stations, and open Queue or Recently Played.\n"
+        . "3. Return to https://player.jamesjennison.net/tester-portal.php and record the Android TV smoke-test self-confirmation.\n\n"
+        . "Include the TV device model, Android TV / Google TV version, and input setup in any report. This is your own confirmation, not automated installation or activity evidence. Do not send passwords, credentials, CAPTCHA answers, session information, or private screenshots.\n\n"
+        . "Thank you,\n24Seven.FM Player Testing Team";
+}
+
 function sendOnboardingEmail(PDO $database, array $config, int $testerId): bool
 {
     $statement = $database->prepare("SELECT testers.*, onboarding.onboarding_status, onboarding.coordinator_note FROM testers LEFT JOIN tester_onboarding AS onboarding ON onboarding.tester_id = testers.id WHERE testers.id = ? AND testers.status = 'active'");
@@ -1358,7 +1403,10 @@ function sendOnboardingEmail(PDO $database, array $config, int $testerId): bool
         throw new InvalidArgumentException('This tester needs their profile update before an orientation email can be sent.');
     }
     $message = onboardingMessage($tester);
-    $subject = 'Welcome to 24Seven.FM Player Closed Alpha';
+    $products = listFromJson(is_string($tester['products_json'] ?? null) ? $tester['products_json'] : null);
+    $subject = in_array('android_tv', $products, true)
+        ? 'Welcome to 24Seven.FM TV Android TV Closed Test'
+        : 'Welcome to 24Seven.FM Player Closed Alpha';
     $html = plainTextToHtml($message);
     $archiveId = prepareMailArchive($database, (int) $tester['id'], 'orientation', $subject, $message, $html);
     $accepted = sendIndividualMail($config, $tester['email'], $subject, $message, $html);
@@ -1401,6 +1449,27 @@ function sendSmokeTestReminder(PDO $database, array $config, int $testerId): boo
 
     $subject = 'Action needed: complete Step 4 — First-Use Smoke Test';
     $message = smokeTestReminderMessage($tester);
+    $html = plainTextToHtml($message);
+    $archiveId = prepareSmokeTestReminderArchive($database, (int) $tester['id'], $subject, $message, $html);
+    $accepted = sendIndividualMail($config, $tester['email'], $subject, $message, $html);
+    completeSmokeTestReminderArchive($database, $archiveId, $accepted);
+    return $accepted;
+}
+
+function sendTvSmokeTestReminder(PDO $database, array $config, int $testerId): bool
+{
+    $statement = $database->prepare("SELECT testers.* FROM testers WHERE testers.id = ? AND testers.status = 'active'");
+    $statement->execute([$testerId]);
+    $tester = $statement->fetch();
+    if ($tester === false) {
+        throw new InvalidArgumentException('The tester is no longer active.');
+    }
+    if (!testerNeedsTvSmokeTestReminder($database, $tester)) {
+        throw new InvalidArgumentException('An Android TV smoke-test reminder is available only after that tester self-confirms TV Play opt-in while the TV first-use report is still outstanding.');
+    }
+
+    $subject = 'Action needed: complete Android TV first-use smoke test';
+    $message = tvSmokeTestReminderMessage($tester);
     $html = plainTextToHtml($message);
     $archiveId = prepareSmokeTestReminderArchive($database, (int) $tester['id'], $subject, $message, $html);
     $accepted = sendIndividualMail($config, $tester['email'], $subject, $message, $html);
@@ -2050,16 +2119,20 @@ function renderTesterWorkspace(PDO $database, int $testerId, string $notice = ''
         ? 'Accepted by the mail transport'
         : (($tester['smoke_test_reminder_status'] ?? 'not_sent') === 'failed' ? 'Mail transport failed' : 'Not sent');
     $smokeTestReminderEligible = testerNeedsSmokeTestReminder($tester);
+    $tvParticipation = testerProductParticipation($database, $testerId, 'android_tv');
+    $tvSmokeTestReminderEligible = testerNeedsTvSmokeTestReminder($database, $tester);
     $guestTester = isGuestTester($tester);
     $recommendations = testerTaskRecommendations($tasks, $tester);
     $recommendedTaskId = (string) ($recommendations[0]['task']['id'] ?? '');
     $taskOptions = '<option value="">Choose a current Tester Task</option>';
     foreach ($tasks as $task) {
+        $product = (string) ($task['product'] ?? 'mobile');
         $notEligibleForGuest = $guestTester && !taskAllowsGuestTester($task);
-        $disabled = (($task['state'] ?? '') === 'future' || $notEligibleForGuest) ? ' disabled' : '';
+        $tvReadinessMissing = $product === 'android_tv' && !testerReadyForProductAssignment($database, $tester, 'android_tv');
+        $disabled = (($task['state'] ?? '') === 'future' || $notEligibleForGuest || $tvReadinessMissing) ? ' disabled' : '';
         $suffix = ($task['state'] ?? '') === 'future'
             ? ' (Future / Blocked)'
-            : ($notEligibleForGuest ? ' (Requires station account or controlled setup)' : '');
+            : ($notEligibleForGuest ? ' (Requires station account or controlled setup)' : ($tvReadinessMissing ? ' (Requires Android TV opt-in + smoke test)' : ''));
         $selected = $task['id'] === $recommendedTaskId ? ' selected' : '';
         $taskOptions .= '<option value="' . e($task['id']) . '"' . $selected . $disabled . '>' . e($task['id'] . ' — ' . $task['title'] . $suffix) . '</option>';
     }
@@ -2112,9 +2185,21 @@ function renderTesterWorkspace(PDO $database, int $testerId, string $notice = ''
     $smokeTest = ($tester['initial_smoke_test_confirmed_at'] ?? '') !== '' ? humanTimestamp((string) $tester['initial_smoke_test_confirmed_at']) : 'Not self-confirmed';
     $withdrawalRequest = ($tester['withdrawal_requested_at'] ?? '') !== '' ? humanTimestamp((string) $tester['withdrawal_requested_at']) : 'None';
     $deletionRequest = ($tester['deletion_requested_at'] ?? '') !== '' ? humanTimestamp((string) $tester['deletion_requested_at']) : 'None';
+    $tvReadinessPanel = '';
+    if ($tvParticipation !== null) {
+        $tvDevice = trim((string) ($tvParticipation['device'] ?? 'Android TV device'));
+        $tvVersion = trim((string) ($tvParticipation['platform_version'] ?? 'Not provided'));
+        $tvInput = trim((string) ($tvParticipation['input_notes'] ?? 'Not provided'));
+        $tvOptIn = ($tvParticipation['play_opt_in_confirmed_at'] ?? '') !== '' ? humanTimestamp((string) $tvParticipation['play_opt_in_confirmed_at']) : 'Not self-confirmed';
+        $tvSmoke = ($tvParticipation['initial_smoke_test_confirmed_at'] ?? '') !== '' ? humanTimestamp((string) $tvParticipation['initial_smoke_test_confirmed_at']) : 'Not self-confirmed';
+        $providerNote = ($tester['recruitment_source'] ?? '') === 'testers_community'
+            ? '<p class="notice"><strong>Testers Community TV cohort.</strong> Provider list membership is not imported or treated as individual Play access. Require this tester’s own Android TV opt-in and smoke-test self-confirmations before assigning TV work.</p>'
+            : '';
+        $tvReadinessPanel = '<section><h2>Android TV product readiness</h2>' . $providerNote . '<p><strong>TV device:</strong> ' . e($tvDevice) . ' · ' . e($tvVersion) . '<br><strong>Remote / input setup:</strong> ' . e($tvInput) . '<br><strong>TV Play opt-in:</strong> ' . e($tvOptIn) . '<br><strong>TV first-use smoke test:</strong> ' . e($tvSmoke) . '<br><small>TV readiness is product-scoped. It neither inherits nor changes the mobile Player onboarding state.</small></p>' . ($tvSmokeTestReminderEligible ? '<form method="post"><input type="hidden" name="action" value="send_tv_smoke_test_reminder"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><button class="secondary" type="submit">Send Android TV smoke-test reminder</button></form>' : '') . '</section>';
+    }
     $content = '<p><a href="/private-tester-queue.php">← Tester operations</a> · <a href="/tester-portal.php?preview_tester=' . $testerId . '">Preview tester view</a></p><div><p class="muted">Tester workspace</p><h1>' . e($tester['display_name']) . '</h1><p class="muted">' . e($tester['device']) . ' · ' . e($tester['android_version']) . ' · ' . e($tester['country'] ?: 'Country not provided') . ' · ' . e(recruitmentSourceLabel($tester['recruitment_source'] ?? null)) . '</p></div>' . $message
         . '<section><h2>Onboarding</h2>' . onboardingBadge($status) . $profileBlock . '<form method="post"><input type="hidden" name="action" value="update_onboarding"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><label>Onboarding status<select name="onboarding_status">' . $statusOptions . '</select></label><label>Coordinator note<textarea name="onboarding_note" maxlength="' . MAX_ONBOARDING_NOTE_LENGTH . '" placeholder="Private operational note; never add credentials or secrets.">' . e($tester['onboarding_note'] ?? '') . '</textarea></label><button type="submit">Save onboarding progress</button></form><p><strong>Google Play opt-in:</strong> ' . e($playOptIn) . '<br><strong>Initial smoke test:</strong> ' . e($smokeTest) . '<br><small>These are tester self-confirmations, not inferred installation or usage telemetry.</small></p><p><strong>Withdrawal request:</strong> ' . e($withdrawalRequest) . '<br><strong>Record-deletion request:</strong> ' . e($deletionRequest) . '<br><small>Verify the request, stop program access promptly, and delete or anonymize the private tester record within the adopted 90-day policy period. A request is not evidence that deletion is already complete.</small></p>' . ($withdrawalRequest === 'None' ? '' : '<form method="post"><input type="hidden" name="action" value="deactivate_withdrawn_tester"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><label><input style="width:auto" type="checkbox" name="confirm_deactivate" value="withdraw" required> I verified this withdrawal request and will stop this tester’s program access.</label><button class="danger" type="submit">Deactivate withdrawn tester</button></form>') . '<p><strong>Orientation email:</strong> ' . e($orientation) . ' <small>(' . (int) ($tester['orientation_email_attempts'] ?? 0) . ' handoff attempt' . ((int) ($tester['orientation_email_attempts'] ?? 0) === 1 ? '' : 's') . ')</small></p>' . ($profile['complete'] ? '<form method="post"><input type="hidden" name="action" value="send_onboarding_email"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><button class="secondary" type="submit">Send orientation email</button></form>' : '') . ($smokeTestReminderEligible ? '<p><strong>Smoke-test reminder:</strong> ' . e($smokeTestReminder) . ' <small>(' . (int) ($tester['smoke_test_reminder_attempts'] ?? 0) . ' handoff attempt' . ((int) ($tester['smoke_test_reminder_attempts'] ?? 0) === 1 ? '' : 's') . ')</small><br><small>Available because this tester has recorded Play opt-in but has not completed the portal self-report.</small></p><form method="post"><input type="hidden" name="action" value="send_smoke_test_reminder"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><button class="secondary" type="submit">Send smoke-test reminder</button></form>' : '') . '</section>'
-        . '<section><h2>Focused Tester Tasks</h2><p class="muted">Assign only a focused bundle that matches this tester’s coverage. Each PT case still receives its own result.</p>' . $guestTaskNotice . $recommendationPanel . ($assignmentCards === '' ? '<p class="muted">No task assigned yet.</p>' : $assignmentCards) . '<article id="assign-focused-task" class="onboarding-card"><h3>Assign a focused Tester Task</h3><form method="post" data-task-assignment-form><input type="hidden" name="action" value="assign_task"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><label>Tester Task<select name="task_id" data-task-select required>' . $taskOptions . '</select></label><div class="task-preview" data-task-preview aria-live="polite">Choose a current task to see its PT cases, prerequisites, and safety boundary.</div><label>Station scope<select name="station_scope">' . $stationOptions . '</select></label><label>Device / accessory / form factor scope<input name="configuration_scope" maxlength="' . MAX_ASSIGNMENT_CONFIGURATION_LENGTH . '" value="' . e($configurationPrefill) . '" placeholder="For example, Pixel 9, Bluetooth headset, folded"></label><label>Coordinator note<textarea name="coordinator_note" maxlength="' . MAX_ASSIGNMENT_NOTE_LENGTH . '"></textarea></label><label class="mutation-authorization" data-mutation-authorization hidden><input type="checkbox" name="mutation_authorized" value="1"> I explicitly authorize the controlled subcase described above.</label><button type="submit">Assign Tester Task</button></form></article></section><section><h2>Tester task reports</h2><p class="muted">Private reports submitted through the tester portal.</p>' . ($feedbackItems === '' ? '<p class="muted">No task reports submitted yet.</p>' : $feedbackItems) . '</section><script id="tester-task-registry" type="application/json">' . json_encode(array_values($tasks), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) . '</script><script src="/assets/private-tester-queue.js?v=task-recommendation-3" defer></script>';
+        . $tvReadinessPanel . '<section><h2>Focused Tester Tasks</h2><p class="muted">Assign only a focused bundle that matches this tester’s coverage. Each PT case still receives its own result.</p>' . $guestTaskNotice . $recommendationPanel . ($assignmentCards === '' ? '<p class="muted">No task assigned yet.</p>' : $assignmentCards) . '<article id="assign-focused-task" class="onboarding-card"><h3>Assign a focused Tester Task</h3><form method="post" data-task-assignment-form><input type="hidden" name="action" value="assign_task"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><input type="hidden" name="tester_id" value="' . $testerId . '"><label>Tester Task<select name="task_id" data-task-select required>' . $taskOptions . '</select></label><div class="task-preview" data-task-preview aria-live="polite">Choose a current task to see its PT cases, prerequisites, and safety boundary.</div><label>Station scope<select name="station_scope">' . $stationOptions . '</select></label><label>Device / accessory / form factor scope<input name="configuration_scope" maxlength="' . MAX_ASSIGNMENT_CONFIGURATION_LENGTH . '" value="' . e($configurationPrefill) . '" placeholder="For example, Pixel 9, Bluetooth headset, folded"></label><label>Coordinator note<textarea name="coordinator_note" maxlength="' . MAX_ASSIGNMENT_NOTE_LENGTH . '"></textarea></label><label class="mutation-authorization" data-mutation-authorization hidden><input type="checkbox" name="mutation_authorized" value="1"> I explicitly authorize the controlled subcase described above.</label><button type="submit">Assign Tester Task</button></form></article></section><section><h2>Tester task reports</h2><p class="muted">Private reports submitted through the tester portal.</p>' . ($feedbackItems === '' ? '<p class="muted">No task reports submitted yet.</p>' : $feedbackItems) . '</section><script id="tester-task-registry" type="application/json">' . json_encode(array_values($tasks), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) . '</script><script src="/assets/private-tester-queue.js?v=task-recommendation-4" defer></script>';
     renderPage('Tester workspace', $content);
 }
 
@@ -2383,6 +2468,11 @@ try {
             $testerId = testerId();
             $accepted = sendSmokeTestReminder($database, $config, $testerId);
             redirect('?tester=' . $testerId . '&notice=' . rawurlencode('Smoke-test reminder handoff ' . ($accepted ? 'was accepted by the mail transport.' : 'failed.')));
+        }
+        if ($action === 'send_tv_smoke_test_reminder') {
+            $testerId = testerId();
+            $accepted = sendTvSmokeTestReminder($database, $config, $testerId);
+            redirect('?tester=' . $testerId . '&notice=' . rawurlencode('Android TV smoke-test reminder handoff ' . ($accepted ? 'was accepted by the mail transport.' : 'failed.')));
         }
         if ($action === 'deactivate_withdrawn_tester') {
             $testerId = testerId();

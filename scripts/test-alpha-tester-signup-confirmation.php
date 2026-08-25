@@ -24,6 +24,7 @@ function decodedMimePart(string $message, string $contentType): string
 $confirmation = signupConfirmationEmail();
 $again = signupConfirmationEmail();
 $testersCommunityConfirmation = signupConfirmationEmail('testers_community');
+$testersCommunityTvConfirmation = signupConfirmationEmail('testers_community', ['android_tv']);
 
 expect($confirmation === $again, 'Signup confirmation template must be deterministic.');
 expect($confirmation['subject'] === 'Thanks for signing up to test the 24Seven.FM Player', 'Signup confirmation subject is incorrect.');
@@ -48,6 +49,11 @@ expect(str_contains($testersCommunityConfirmation['plainText'], 'Testers Communi
 expect(str_contains($testersCommunityConfirmation['plainText'], 'does not itself grant Play access'), 'Testers Community confirmation must not imply automatic access.');
 expect(!str_contains($testersCommunityConfirmation['plainText'], 'https://play.google.com'), 'Testers Community confirmation must not expose an installation link.');
 expect(!str_contains(strtolower($testersCommunityConfirmation['plainText']), 'password:'), 'Testers Community confirmation must not expose credentials.');
+expect($testersCommunityTvConfirmation === signupConfirmationEmail('testers_community', ['android_tv']), 'Testers Community Android TV confirmation must be deterministic.');
+expect(str_contains($testersCommunityTvConfirmation['plainText'], 'Android TV / Google TV hardware'), 'Testers Community Android TV confirmation must require compatible hardware.');
+expect(str_contains($testersCommunityTvConfirmation['plainText'], 'does not import or disclose a Testers Community email list'), 'Testers Community Android TV confirmation must not imply roster import.');
+expect(str_contains($testersCommunityTvConfirmation['plainText'], 'TV first-use smoke test'), 'Testers Community Android TV confirmation must retain product-specific readiness evidence.');
+expect(!str_contains($testersCommunityTvConfirmation['plainText'], 'https://play.google.com'), 'Testers Community Android TV confirmation must not expose an installation link.');
 
 $message = smtpMessage('tester@example.test', 'alpha@jamesjennison.net', 'alpha@jamesjennison.net', $confirmation['subject'], $confirmation['plainText'], $confirmation['html']);
 expect(str_contains($message, 'Content-Type: multipart/alternative; boundary="=_24Seven_'), 'Confirmation must use multipart alternative delivery.');
@@ -59,9 +65,9 @@ expect(str_contains(decodedMimePart($message, 'text/html'), '—'), 'Unicode em 
 $source = file_get_contents(dirname(__DIR__) . '/privacy-site/alpha-tester-interest.php');
 expect(is_string($source), 'Unable to inspect signup handler.');
 $intakePosition = strpos($source, '$sent = smtpDeliver(');
-$confirmationPosition = strpos($source, '$confirmation = signupConfirmationEmail($application[\'recruitment_source\']);');
+$confirmationPosition = strpos($source, '$confirmation = signupConfirmationEmail($application[\'recruitment_source\'], $application[\'products\']);');
 expect($intakePosition !== false && $confirmationPosition !== false && $confirmationPosition > $intakePosition, 'Confirmation must occur only after coordinator intake succeeds.');
-expect(substr_count($source, '$confirmation = signupConfirmationEmail($application[\'recruitment_source\']);') === 1, 'A successful signup must have one source-aware confirmation attempt.');
+expect(substr_count($source, '$confirmation = signupConfirmationEmail($application[\'recruitment_source\'], $application[\'products\']);') === 1, 'A successful signup must have one source-aware confirmation attempt.');
 expect(str_contains($source, "smtpDiagnostic('signup_confirmation');"), 'Bounded non-sensitive confirmation failure handling is missing.');
 expect(!str_contains($source, 'tester_task_assignments'), 'Signup confirmation must not create Tester Task assignments.');
 

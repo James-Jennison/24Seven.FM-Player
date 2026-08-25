@@ -416,8 +416,36 @@ function storeAcceptedApplication(array $config, array $application): array
     return storeTesterOnboardingApplication(testerOnboardingDatabase($path), $application);
 }
 
-function signupConfirmationEmail(string $recruitmentSource = 'direct'): array
+function signupConfirmationEmail(string $recruitmentSource = 'direct', array $products = []): array
 {
+    $isTestersCommunityTv = $recruitmentSource === 'testers_community' && in_array('android_tv', $products, true);
+    if ($isTestersCommunityTv) {
+        return [
+            'subject' => SIGNUP_CONFIRMATION_SUBJECT,
+            'plainText' => <<<'TEXT'
+Thanks for registering your Testers Community Android TV profile for the independently developed, unofficial 24Seven.FM TV app!
+
+This campaign is for Android TV / Google TV hardware. Use the Google Play Closed Test opt-in instructions supplied in the Testers Community Pack with the same Google account that Testers Community enrolled for the Pack. A phone-only setup is not eligible for this TV assignment stream.
+
+Your profile records only the TV device coverage and remote/input setup you chose to provide. It does not itself grant Play access, prove a Play opt-in, installation, or activity, and it does not import or disclose a Testers Community email list.
+
+After the coordinator reviews your coverage, you will receive a separate Tester Hub sign-in link. Complete the Android TV Play opt-in and the TV first-use smoke test there before receiving focused TV tasks and TV-PT cases. Do not reply to this confirmation address, and never provide passwords, station credentials, CAPTCHA answers, or verification codes.
+
+James — 24Seven.FM Player Testing Team
+TEXT,
+            'html' => <<<'HTML'
+<p>Thanks for registering your Testers Community Android TV profile for the independently developed, unofficial <strong>24Seven.FM TV</strong> app!</p>
+
+<p>This campaign is for <strong>Android TV / Google TV hardware</strong>. Use the Google Play Closed Test opt-in instructions supplied in the Testers Community Pack with the same Google account that Testers Community enrolled for the Pack. A phone-only setup is not eligible for this TV assignment stream.</p>
+
+<p>Your profile records only the TV device coverage and remote/input setup you chose to provide. It does not itself grant Play access, prove a Play opt-in, installation, or activity, and it does not import or disclose a Testers Community email list.</p>
+
+<p>After the coordinator reviews your coverage, you will receive a separate Tester Hub sign-in link. Complete the Android TV Play opt-in and the TV first-use smoke test there before receiving focused TV tasks and TV-PT cases. Do not reply to this confirmation address, and never provide passwords, station credentials, CAPTCHA answers, or verification codes.</p>
+
+<p><strong>James —</strong> <strong>24Seven.FM Player Testing Team</strong></p>
+HTML,
+        ];
+    }
     if ($recruitmentSource === 'testers_community') {
         return [
             'subject' => SIGNUP_CONFIRMATION_SUBJECT,
@@ -691,7 +719,7 @@ try {
         throw new RuntimeException('Mail transport rejected the submission.');
     }
 
-    $confirmation = signupConfirmationEmail($application['recruitment_source']);
+    $confirmation = signupConfirmationEmail($application['recruitment_source'], $application['products']);
     if (!smtpDeliver(
         $application['email'],
         $config['sender'],

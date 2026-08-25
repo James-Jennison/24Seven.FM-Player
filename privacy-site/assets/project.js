@@ -589,6 +589,7 @@
       other: 'other'
     };
     const requestedSource = new URLSearchParams(window.location.search).get('source');
+    const requestedProduct = new URLSearchParams(window.location.search).get('product');
     if (source && requestedSource && sources[requestedSource]) source.value = sources[requestedSource];
 
     if (requestedSource === 'testers-community') {
@@ -604,11 +605,28 @@
       const steps = document.querySelector('[data-alpha-tester-next-steps]');
       if (steps) {
         steps.replaceChildren();
-        [
+        const stepsForSource = [
           'Open the Google Play closed-test opt-in link from the Testers Community Pack instructions.',
           'Opt in with the same Google account that Testers Community enrolled for the Pack.',
           'Register your coverage here, then use the Tester Hub for focused assignments and private feedback.'
-        ].forEach(function (step) {
+        ];
+        if (requestedProduct === 'android-tv') {
+          const tvProduct = form.querySelector('[name="products[]"][value="android_tv"]');
+          const mobileProduct = form.querySelector('[name="products[]"][value="mobile"]');
+          if (tvProduct) tvProduct.checked = true;
+          if (mobileProduct) {
+            mobileProduct.checked = false;
+            mobileProduct.disabled = true;
+            mobileProduct.closest('label')?.setAttribute('aria-disabled', 'true');
+          }
+          replaceText('[data-alpha-tester-eyebrow]', 'Testers Community · Android TV test');
+          replaceText('[data-alpha-tester-title]', 'Register your Android TV test profile');
+          replaceText('[data-alpha-tester-description]', 'This Testers Community campaign is for 24Seven.FM TV on Android TV and Google TV. Use the Google Play closed-test opt-in link supplied in the Pack with the same enrolled Google account, then register the compatible TV device and remote/input setup you will actually use. This profile does not grant access and is not proof of Play opt-in, installation, or activity.');
+          replaceText('[data-alpha-tester-submit]', 'Register Android TV test profile');
+          replaceText('[data-alpha-tester-next-title]', 'TV opt-in, then a focused assignment');
+          stepsForSource.splice(2, 0, 'Confirm an Android TV or Google TV television, streamer, or set-top box with a D-pad remote or equivalent input; phone-only testing is not eligible for this campaign.');
+        }
+        stepsForSource.forEach(function (step) {
           const item = document.createElement('li');
           item.textContent = step;
           steps.appendChild(item);
