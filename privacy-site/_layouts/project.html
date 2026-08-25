@@ -40,6 +40,7 @@
         {% for item in site.data.project.navigation %}
         <a{% if page.section == item.section %} aria-current="page"{% endif %} href="{{ item.path | relative_url }}">{{ item.label }}</a>
         {% endfor %}
+        <a class="project-navigation__portal" href="{{ site.data.project.development_portal.url }}">{{ site.data.project.development_portal.label }} <span aria-hidden="true">↗</span></a>
       </nav>
       <div class="header-actions">
         <button class="theme-toggle" type="button" aria-label="Switch color theme">

@@ -32,6 +32,10 @@ navigation:
     path: /
     description: Canonical app privacy notice with plain-language data boundaries.
 
+development_portal:
+  url: https://portal-staging.jamesjennison.net/
+  label: Development Portal
+
 roadmap_meta:
   updated: 2026-07-19
   achieved_count: 33
