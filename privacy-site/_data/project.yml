@@ -33,7 +33,7 @@ navigation:
     description: Canonical app privacy notice with plain-language data boundaries.
 
 development_portal:
-  url: https://portal-staging.jamesjennison.net/
+  url: https://dev.jamesjennison.net/
   label: Development Portal
 
 roadmap_meta:
