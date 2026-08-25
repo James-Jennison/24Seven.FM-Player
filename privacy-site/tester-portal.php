@@ -37,6 +37,7 @@ const PORTAL_TESTING_COMFORT = ['readonly' => 'Read-only and general testing', '
 const PORTAL_CONTROLLED_ACTIONS = ['song_request' => 'One authorized song request', 'chat_message' => 'One harmless authorized Chat message', 'chat_mention' => 'Two-account Chat mention testing', 'session_testing' => 'Sign-in / sign-out / session testing', 'report_block' => 'Report/block/unblock without sending a moderation email', 'account_testing' => 'General account-based testing', 'none' => 'None'];
 const PORTAL_AVAILABILITY = ['under_30m' => 'Less than 30 minutes', '30_60m' => 'About 30–60 minutes', '1_2h' => 'About 1–2 hours', '2_4h' => 'About 2–4 hours', 'over_4h' => 'More than 4 hours', 'varies' => 'It varies'];
 const PORTAL_STATIONS = ['sst' => 'StreamingSoundtracks.com', '1980s' => '1980s.FM', 'afm' => 'Adagio.FM', 'dfm' => 'Death.FM', 'efm' => 'Entranced.FM'];
+const PORTAL_TV_DEVICE_CLASSES = ['television' => 'Smart TV with Android TV / Google TV', 'streamer' => 'Streaming device / dongle', 'set_top_box' => 'Set-top box', 'other' => 'Other Android TV device'];
 const PORTAL_REQUIRED_PROFILE_FIELDS = [
     'display_name' => 'Name',
     'device' => 'Current device',
@@ -426,6 +427,32 @@ function portalTvParticipation(PDO $database, int $testerId): ?array
     return is_array($row) ? $row : null;
 }
 
+function portalAddTvParticipation(PDO $database, array $tester): void
+{
+    if (portalTvParticipation($database, (int) $tester['id']) !== null) {
+        portalRedirect('?notice=' . rawurlencode('Your Android TV participation is already registered. Complete the TV Play opt-in next.'));
+    }
+    $device = portalText('tv_device', 160, true);
+    $version = portalText('tv_platform_version', 48, true);
+    $deviceClass = portalChoice('tv_device_class', PORTAL_TV_DEVICE_CLASSES, true);
+    $inputNotes = portalText('tv_remote_notes', 1_000);
+    $now = gmdate('c');
+    $database->beginTransaction();
+    try {
+        $database->prepare("INSERT INTO tester_product_participation(tester_id, product, device, platform_version, device_class, input_notes, participation_status, created_at, updated_at) VALUES (?, 'android_tv', ?, ?, ?, ?, 'invited', ?, ?)")
+            ->execute([(int) $tester['id'], $device, $version, $deviceClass, $inputNotes, $now, $now]);
+        $products = listFromJson(is_string($tester['products_json'] ?? null) ? $tester['products_json'] : null);
+        if (!in_array('android_tv', $products, true)) $products[] = 'android_tv';
+        $database->prepare('UPDATE testers SET products_json = ? WHERE id = ?')
+            ->execute([json_encode(array_values($products), JSON_THROW_ON_ERROR), (int) $tester['id']]);
+        $database->commit();
+    } catch (Throwable $exception) {
+        if ($database->inTransaction()) $database->rollBack();
+        throw $exception;
+    }
+    portalRedirect('?notice=' . rawurlencode('Your Android TV device coverage is saved. Open Google Play with your accepted tester account, opt in to the TV test, then record that confirmation here.'));
+}
+
 function portalConfirmTvOptIn(PDO $database, array $tester): void
 {
     if (($_POST['confirm_tv_opt_in'] ?? '') !== 'yes') throw new InvalidArgumentException('Confirm the completed Android TV Play opt-in before continuing.');
@@ -451,7 +478,9 @@ function portalConfirmTvSmokeTest(PDO $database, array $tester): void
 function portalTvParticipationCard(PDO $database, array $tester): string
 {
     $tv = portalTvParticipation($database, (int) $tester['id']);
-    if ($tv === null) return '';
+    if ($tv === null) {
+        return '<section class="task" style="margin-top:22px"><p class="eyebrow">Add another product</p><h3>Test 24Seven.FM TV</h3><p>Already an accepted 24Seven.FM Player tester? Add your Android TV or Google TV coverage here. This keeps your existing tester profile and mobile work intact; it does not create a second application or prove Play access, installation, or activity.</p><form method="post"><input type="hidden" name="action" value="add_tv_participation"><input type="hidden" name="csrf" value="' . e(csrf()) . '"><label>Android TV / Google TV device</label><input name="tv_device" maxlength="160" placeholder="For example, Chromecast with Google TV" required><label>Android TV / Google TV version</label><input name="tv_platform_version" maxlength="48" placeholder="For example, Android TV 14" required><label>Device class</label>' . portalSelect('tv_device_class', PORTAL_TV_DEVICE_CLASSES, null, 'Choose the device type') . '<label>Remote or alternative input notes <span class="muted">Optional</span></label><textarea name="tv_remote_notes" maxlength="1000" placeholder="For example, standard D-pad remote, Bluetooth keyboard, TalkBack"></textarea><button class="button" type="submit">Add Android TV coverage</button></form></section>';
+    }
     $device = trim((string) ($tv['device'] ?? 'Android TV device'));
     $version = trim((string) ($tv['platform_version'] ?? ''));
     $optedIn = ($tv['play_opt_in_confirmed_at'] ?? '') !== '';
@@ -676,6 +705,7 @@ try {
         if ($action === 'save_profile') portalSaveProfile($database, $tester, $config);
         if ($action === 'confirm_opt_in') portalConfirmOptIn($database, $tester);
         if ($action === 'confirm_initial_smoke_test') portalConfirmInitialSmokeTest($database, $tester);
+        if ($action === 'add_tv_participation') portalAddTvParticipation($database, $tester);
         if ($action === 'confirm_tv_opt_in') portalConfirmTvOptIn($database, $tester);
         if ($action === 'confirm_tv_smoke_test') portalConfirmTvSmokeTest($database, $tester);
         if ($action === 'request_privacy_action') portalRequestPrivacyAction($database, $tester);
