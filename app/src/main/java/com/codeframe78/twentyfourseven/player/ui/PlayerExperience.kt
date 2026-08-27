@@ -950,6 +950,7 @@ private fun StationSelector(
 @Composable
 internal fun PersistentMiniPlayer(
     state: MainUiState,
+    onSelectStation: (StationId) -> Unit,
     onSelectDestination: (MainDestination) -> Unit,
     onPlay: () -> Unit,
     onPause: () -> Unit,
@@ -996,6 +997,18 @@ internal fun PersistentMiniPlayer(
                 )
             }
             IconButton(
+                onClick = {
+                    adjacentStationId(state.stations, state.selectedStation?.id, -1)?.let(onSelectStation)
+                },
+                enabled = state.stations.size > 1,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics { contentDescription = "Previous station" }
+                    .testTag("mini_previous_station"),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            }
+            IconButton(
                 onClick = if (state.playback.status.isActive) onPause else onPlay,
                 enabled = state.selectedStation?.streams?.isNotEmpty() == true,
                 modifier = Modifier
@@ -1012,6 +1025,18 @@ internal fun PersistentMiniPlayer(
                     if (state.playback.status.isActive) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = null,
                 )
+            }
+            IconButton(
+                onClick = {
+                    adjacentStationId(state.stations, state.selectedStation?.id, 1)?.let(onSelectStation)
+                },
+                enabled = state.stations.size > 1,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics { contentDescription = "Next station" }
+                    .testTag("mini_next_station"),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
             }
         }
     }

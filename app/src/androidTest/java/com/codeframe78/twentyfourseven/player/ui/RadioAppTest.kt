@@ -1555,7 +1555,7 @@ class RadioAppTest {
     }
 
     @Test
-    fun favoriteStationSelectorIsVisibleAndSwitchesTheDisplayedList() {
+    fun persistentMiniPlayerSwitchesStationsFromFavorites() {
         val sst = station.copy(
             capabilities = StationCapabilities(
                 supportsAuthentication = true,
@@ -1611,8 +1611,8 @@ class RadioAppTest {
             }
         }
 
-        composeRule.onNodeWithTag("favorite_station_selector").assertIsDisplayed()
-        composeRule.onNodeWithTag("favorite_station_afm").performClick()
+        composeRule.onNodeWithTag("persistent_mini_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("mini_next_station").performClick()
         composeRule.onNodeWithText("Adagio favorite").assertIsDisplayed()
     }
 

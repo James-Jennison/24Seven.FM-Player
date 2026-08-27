@@ -257,11 +257,11 @@ private fun PhoneShell(
         bottomBar = {
             if (isCoverDisplay) {
                 if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+                    PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
                 }
             } else {
                 if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+                    PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
                 }
                 NavigationBar(Modifier.testTag("phone_navigation_bar")) {
                     navigationItems.forEach { item ->
@@ -376,7 +376,7 @@ private fun TabletShell(
             topBar = { StationTopBar(onSelectDestination) },
             bottomBar = {
                 if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+                    PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
                 }
             },
         ) { padding ->
@@ -461,7 +461,6 @@ private fun DestinationContent(
         MainDestination.Favorites -> FavoriteTracksScreen(
             state = state,
             padding = padding,
-            onSelectStation = onSelectStation,
             onRefresh = onRefreshFavorites,
             onPrepareRequest = onPrepareFavoriteRequest,
             onCancelRequest = onCancelRequest,
