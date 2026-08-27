@@ -511,6 +511,49 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `favorites follow the currently selected station`() = runTest(dispatcher) {
+        val sstId = StationId("sst")
+        val adagioId = StationId("afm")
+        val favorites = StationScopedFavoriteTracksRepository(
+            mapOf(
+                sstId to FavoriteTracksState(
+                    stationId = sstId,
+                    status = FavoriteTracksLoadStatus.Ready,
+                    tracks = listOf(FavoriteTrack(1, "SST favorite", "SST album", "SST artist")),
+                ),
+                adagioId to FavoriteTracksState(
+                    stationId = adagioId,
+                    status = FavoriteTracksLoadStatus.Ready,
+                    tracks = listOf(FavoriteTrack(1, "Adagio favorite", "Adagio album", "Adagio artist")),
+                ),
+            ),
+        )
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+
+        viewModel.selectDestination(MainDestination.Favorites)
+        advanceUntilIdle()
+        assertEquals(sstId, viewModel.uiState.value.favorites?.stationId)
+        assertEquals("SST favorite", viewModel.uiState.value.favorites?.tracks?.single()?.title)
+
+        viewModel.selectStation(adagioId)
+        advanceUntilIdle()
+        assertEquals(adagioId, viewModel.uiState.value.favorites?.stationId)
+        assertEquals("Adagio favorite", viewModel.uiState.value.favorites?.tracks?.single()?.title)
+    }
+
+    @Test
     fun `chat state is station scoped and observed only on chat destination`() = runTest(dispatcher) {
         val chat = FakeChatRepository()
         val viewModel = MainViewModel(
@@ -930,6 +973,22 @@ class MainViewModelTest {
         override suspend fun clear(stationId: StationId) {
             clearedStations += stationId
             state.value = FavoriteTracksState(stationId)
+        }
+    }
+
+    private class StationScopedFavoriteTracksRepository(
+        initialStates: Map<StationId, FavoriteTracksState>,
+    ) : FavoriteTracksRepository {
+        private val states = initialStates.mapValues { MutableStateFlow(it.value) }.toMutableMap()
+
+        override fun observeFavorites(stationId: StationId): Flow<FavoriteTracksState> =
+            states.getOrPut(stationId) { MutableStateFlow(FavoriteTracksState(stationId)) }
+
+        override suspend fun refresh(stationId: StationId) = Unit
+
+        override suspend fun clear(stationId: StationId) {
+            states.getOrPut(stationId) { MutableStateFlow(FavoriteTracksState(stationId)) }.value =
+                FavoriteTracksState(stationId)
         }
     }
 
