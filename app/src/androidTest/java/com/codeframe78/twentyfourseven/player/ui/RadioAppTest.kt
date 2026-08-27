@@ -1556,6 +1556,7 @@ class RadioAppTest {
 
     @Test
     fun persistentMiniPlayerSwitchesStationsFromFavorites() {
+        var selectedStationId: StationId? = null
         val sst = station.copy(
             capabilities = StationCapabilities(
                 supportsAuthentication = true,
@@ -1591,6 +1592,7 @@ class RadioAppTest {
                 RadioApp(
                     state = state,
                     onSelectStation = { stationId ->
+                        selectedStationId = stationId
                         val selected = state.stations.first { it.id == stationId }
                         state = state.copy(
                             selectedStation = selected,
@@ -1613,7 +1615,8 @@ class RadioAppTest {
 
         composeRule.onNodeWithTag("persistent_mini_player").assertIsDisplayed()
         composeRule.onNodeWithTag("mini_next_station").performClick()
-        composeRule.onNodeWithText("Adagio favorite").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(adagio.id, selectedStationId) }
+        composeRule.onNodeWithText("Adagio favorite").performScrollTo().assertIsDisplayed()
     }
 
     @Test
