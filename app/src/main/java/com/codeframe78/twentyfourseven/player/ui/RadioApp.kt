@@ -260,28 +260,30 @@ private fun PhoneShell(
                     PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
                 }
             } else {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
-                }
-                NavigationBar(Modifier.testTag("phone_navigation_bar")) {
-                    navigationItems.forEach { item ->
-                        NavigationBarItem(
-                            selected = state.destination == item.destination,
-                            onClick = { onSelectDestination(item.destination) },
-                            icon = { Icon(item.icon, contentDescription = null) },
-                            label = if (showNavigationLabels) {
-                                {
-                                    Text(
-                                        item.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.semantics { contentDescription = item.label },
-                        )
+                Column {
+                    if (state.destination != MainDestination.Player) {
+                        PersistentMiniPlayer(state, onSelectStation, onSelectDestination, onPlay, onPause)
+                    }
+                    NavigationBar(Modifier.testTag("phone_navigation_bar")) {
+                        navigationItems.forEach { item ->
+                            NavigationBarItem(
+                                selected = state.destination == item.destination,
+                                onClick = { onSelectDestination(item.destination) },
+                                icon = { Icon(item.icon, contentDescription = null) },
+                                label = if (showNavigationLabels) {
+                                    {
+                                        Text(
+                                            item.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.semantics { contentDescription = item.label },
+                            )
+                        }
                     }
                 }
             }
