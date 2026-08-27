@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1614,7 +1615,7 @@ class RadioAppTest {
         }
 
         composeRule.onNodeWithTag("persistent_mini_player").assertIsDisplayed()
-        composeRule.onNodeWithTag("mini_next_station").performClick()
+        composeRule.onNodeWithTag("mini_next_station").assertIsEnabled().assertHasClickAction().performClick()
         composeRule.runOnIdle { assertEquals(adagio.id, selectedStationId) }
         composeRule.onNodeWithText("Adagio favorite").performScrollTo().assertIsDisplayed()
     }
