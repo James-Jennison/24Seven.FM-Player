@@ -3,6 +3,7 @@ package com.codeframe78.twentyfourseven.player.ui
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -962,7 +963,6 @@ internal fun PersistentMiniPlayer(
     )
     val hasAlbumArtwork = !state.nowPlaying.artworkUrl.isNullOrBlank()
     Surface(
-        onClick = { onSelectDestination(MainDestination.Player) },
         modifier = Modifier.fillMaxWidth().testTag("persistent_mini_player"),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 5.dp,
@@ -971,30 +971,38 @@ internal fun PersistentMiniPlayer(
             Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = artworkUrl,
-                contentDescription = if (hasAlbumArtwork) "Now playing album artwork" else "Selected station artwork",
-                contentScale = if (hasAlbumArtwork) ContentScale.Crop else ContentScale.Fit,
-                fallback = painterResource(R.drawable.app_logo),
-                error = painterResource(R.drawable.app_logo),
-                placeholder = painterResource(R.drawable.app_logo),
-                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    state.nowPlaying.displayTitle ?: "Live radio",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold,
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelectDestination(MainDestination.Player) }
+                    .testTag("persistent_mini_player_open"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AsyncImage(
+                    model = artworkUrl,
+                    contentDescription = if (hasAlbumArtwork) "Now playing album artwork" else "Selected station artwork",
+                    contentScale = if (hasAlbumArtwork) ContentScale.Crop else ContentScale.Fit,
+                    fallback = painterResource(R.drawable.app_logo),
+                    error = painterResource(R.drawable.app_logo),
+                    placeholder = painterResource(R.drawable.app_logo),
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
                 )
-                Text(
-                    state.selectedStation?.shortName.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.nowPlaying.displayTitle ?: "Live radio",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        state.selectedStation?.shortName.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(
                 onClick = {
