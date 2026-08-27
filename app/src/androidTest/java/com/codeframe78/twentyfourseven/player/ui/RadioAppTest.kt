@@ -87,6 +87,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import java.util.concurrent.atomic.AtomicReference
 
 class RadioAppTest {
     @get:Rule
@@ -1557,7 +1558,7 @@ class RadioAppTest {
 
     @Test
     fun persistentMiniPlayerSwitchesStationsFromFavorites() {
-        var selectedStationId: StationId? = null
+        val selectedStationId = AtomicReference<StationId?>(null)
         val sst = station.copy(
             capabilities = StationCapabilities(
                 supportsAuthentication = true,
@@ -1593,7 +1594,7 @@ class RadioAppTest {
                 RadioApp(
                     state = state,
                     onSelectStation = { stationId ->
-                        selectedStationId = stationId
+                        selectedStationId.set(stationId)
                         val selected = state.stations.first { it.id == stationId }
                         state = state.copy(
                             selectedStation = selected,
@@ -1616,7 +1617,7 @@ class RadioAppTest {
 
         composeRule.onNodeWithTag("persistent_mini_player").assertIsDisplayed()
         composeRule.onNodeWithTag("mini_next_station").assertIsEnabled().assertHasClickAction().performClick()
-        composeRule.runOnIdle { assertEquals(adagio.id, selectedStationId) }
+        composeRule.runOnIdle { assertEquals(adagio.id, selectedStationId.get()) }
         composeRule.onNodeWithText("Adagio favorite").performScrollTo().assertIsDisplayed()
     }
 
