@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,11 +45,13 @@ import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.SongRequestLoadStatus
+import com.codeframe78.twentyfourseven.player.domain.StationId
 
 @Composable
 internal fun FavoriteTracksScreen(
     state: MainUiState,
     padding: PaddingValues,
+    onSelectStation: (StationId) -> Unit,
     onRefresh: () -> Unit,
     onPrepareRequest: (FavoriteTrack) -> Unit,
     onCancelRequest: () -> Unit,
@@ -95,6 +99,13 @@ internal fun FavoriteTracksScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                FavoriteStationSelector(
+                    state = state,
+                    onSelectStation = onSelectStation,
+                )
             }
 
             if (state.selectedStation?.capabilities?.supportsFavorites != true) {
@@ -194,6 +205,30 @@ internal fun FavoriteTracksScreen(
                 .padding(padding)
                 .padding(20.dp),
         )
+    }
+}
+
+@Composable
+private fun FavoriteStationSelector(
+    state: MainUiState,
+    onSelectStation: (StationId) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Station", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("favorite_station_selector"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(state.stations, key = { station -> station.id.value }) { station ->
+                val selected = station.id == state.selectedStation?.id
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectStation(station.id) },
+                    label = { Text(station.shortName, maxLines = 1) },
+                    modifier = Modifier.testTag("favorite_station_${station.id.value}"),
+                )
+            }
+        }
     }
 }
 

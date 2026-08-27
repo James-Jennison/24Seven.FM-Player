@@ -461,6 +461,7 @@ private fun DestinationContent(
         MainDestination.Favorites -> FavoriteTracksScreen(
             state = state,
             padding = padding,
+            onSelectStation = onSelectStation,
             onRefresh = onRefreshFavorites,
             onPrepareRequest = onPrepareFavoriteRequest,
             onCancelRequest = onCancelRequest,

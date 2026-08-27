@@ -1555,6 +1555,68 @@ class RadioAppTest {
     }
 
     @Test
+    fun favoriteStationSelectorIsVisibleAndSwitchesTheDisplayedList() {
+        val sst = station.copy(
+            capabilities = StationCapabilities(
+                supportsAuthentication = true,
+                supportsFavorites = true,
+            ),
+        )
+        val adagio = station.copy(
+            id = StationId("afm"),
+            name = "Adagio.FM",
+            shortName = "Adagio",
+            capabilities = StationCapabilities(
+                supportsAuthentication = true,
+                supportsFavorites = true,
+            ),
+        )
+        composeRule.setContent {
+            var state by remember {
+                mutableStateOf(
+                    sampleState().copy(
+                        destination = MainDestination.Favorites,
+                        stations = listOf(sst, adagio),
+                        selectedStation = sst,
+                        auth = AuthState(sst.id, AuthStatus.SignedIn, displayName = "Listener"),
+                        favorites = FavoriteTracksState(
+                            sst.id,
+                            FavoriteTracksLoadStatus.Ready,
+                            tracks = listOf(FavoriteTrack(1, "SST favorite", "Album", "Artist")),
+                        ),
+                    ),
+                )
+            }
+            MaterialTheme {
+                RadioApp(
+                    state = state,
+                    onSelectStation = { stationId ->
+                        val selected = state.stations.first { it.id == stationId }
+                        state = state.copy(
+                            selectedStation = selected,
+                            auth = AuthState(selected.id, AuthStatus.SignedIn, displayName = "Listener"),
+                            favorites = FavoriteTracksState(
+                                selected.id,
+                                FavoriteTracksLoadStatus.Ready,
+                                tracks = listOf(FavoriteTrack(1, "Adagio favorite", "Album", "Artist")),
+                            ),
+                        )
+                    },
+                    onSelectDestination = {},
+                    onPlay = {},
+                    onPause = {},
+                    onStop = {},
+                    onRefreshQueue = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("favorite_station_selector").assertIsDisplayed()
+        composeRule.onNodeWithTag("favorite_station_afm").performClick()
+        composeRule.onNodeWithText("Adagio favorite").assertIsDisplayed()
+    }
+
+    @Test
     fun fullVipFavoritesListRemainsBrowsableAndOffersPlayStateSorting() {
         val tracks = (1..1_500).map { position ->
             val status = when {
