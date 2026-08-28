@@ -145,6 +145,9 @@ try {
     "/dev/roadmap/",
     "/dev/resources/",
     "/privacy/",
+    "/tv/",
+    "/tv/features/",
+    "/tv/testing/",
     "/404.html",
   ];
 

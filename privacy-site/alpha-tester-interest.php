@@ -51,6 +51,10 @@ const TV_DEVICE_CLASSES = [
 const TESTING_INTERESTS = [
     'playback' => 'Playback and media controls',
     'queue_history_data' => 'Queue, History, and station data',
+    'dpad_navigation' => 'D-pad navigation and remote focus',
+    'sleep_timer' => 'Sleep timer behavior',
+    'idle_visualizer' => 'Idle visualizer behavior',
+    'privacy_safe_diagnostics' => 'Privacy-safe diagnostics',
     'accounts_favorites' => 'Accounts and Favorites',
     'request_safety' => 'Song request browsing and safety',
     'chat_community' => 'Chat and community features',
@@ -114,6 +118,7 @@ const TESTING_AVAILABILITY = [
 ];
 const RECRUITMENT_SOURCES = [
     'direct' => 'Direct / project site',
+    'tv_project_site' => 'Android TV project site',
     'testers_community' => 'Testers Community',
     'betabound' => 'Betabound',
     'betafamily' => 'BetaFamily',
@@ -225,17 +230,19 @@ function labels(array $values, array $allowed, string $fallback = 'Not provided'
 
 function applicationFromRequest(): array
 {
+    $products = requestChoices('products', TEST_PRODUCTS, count(TEST_PRODUCTS));
+    $isTvOnly = $products === ['android_tv'];
     $application = [
         'name' => requestField('name', 100, true),
         'email' => requestField('email', 254, true),
         'country' => requestField('country', 80),
-        'products' => requestChoices('products', TEST_PRODUCTS, count(TEST_PRODUCTS)),
+        'products' => $products,
         'primary_station' => requestChoice('primaryStation', PRIMARY_STATIONS, true),
         'other_stations' => requestChoices('otherStations', STATIONS, count(STATIONS)),
         'station_accounts' => requestChoices('stationAccounts', STATIONS + ['none' => 'None'], count(STATIONS) + 1, true),
-        'device' => requestField('device', 160, true),
-        'android_version' => requestField('androidVersion', 48, true),
-        'device_form_factor' => requestChoice('deviceFormFactor', DEVICE_FORM_FACTORS, true),
+        'device' => requestField('device', 160, !$isTvOnly),
+        'android_version' => requestField('androidVersion', 48, !$isTvOnly),
+        'device_form_factor' => requestChoice('deviceFormFactor', DEVICE_FORM_FACTORS, !$isTvOnly),
         'tv_device' => requestField('tvDevice', 160),
         'tv_platform_version' => requestField('tvPlatformVersion', 48),
         'tv_device_class' => requestChoice('tvDeviceClass', TV_DEVICE_CLASSES),
@@ -418,6 +425,30 @@ function storeAcceptedApplication(array $config, array $application): array
 
 function signupConfirmationEmail(string $recruitmentSource = 'direct', array $products = []): array
 {
+    $isTvProjectSite = $recruitmentSource === 'tv_project_site' && in_array('android_tv', $products, true);
+    if ($isTvProjectSite) {
+        return [
+            'subject' => 'Thanks for signing up to test 24Seven.FM TV',
+            'plainText' => <<<'TEXT'
+Thanks for registering an Android TV / Google TV device profile for the independently developed, unofficial 24Seven.FM TV app!
+
+Your profile records the TV device coverage and remote/input setup you chose to provide. It does not grant Google Play access, prove a Play opt-in, installation, or activity. Station accounts are not required for this anonymous listener test.
+
+After the coordinator reviews your coverage, eligible testers receive separate private Play opt-in and tester-workspace instructions. Use only the assigned TV task and its reporting path. Never provide passwords, station credentials, CAPTCHA answers, or verification codes.
+
+James — 24Seven.FM TV Testing
+TEXT,
+            'html' => <<<'HTML'
+<p>Thanks for registering an <strong>Android TV / Google TV</strong> device profile for the independently developed, unofficial <strong>24Seven.FM TV</strong> app!</p>
+
+<p>Your profile records the TV device coverage and remote/input setup you chose to provide. It does not grant Google Play access, prove a Play opt-in, installation, or activity. Station accounts are not required for this anonymous listener test.</p>
+
+<p>After the coordinator reviews your coverage, eligible testers receive separate private Play opt-in and tester-workspace instructions. Use only the assigned TV task and its reporting path. Never provide passwords, station credentials, CAPTCHA answers, or verification codes.</p>
+
+<p><strong>James —</strong> <strong>24Seven.FM TV Testing</strong></p>
+HTML,
+        ];
+    }
     $isTestersCommunityTv = $recruitmentSource === 'testers_community' && in_array('android_tv', $products, true);
     if ($isTestersCommunityTv) {
         return [

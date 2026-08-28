@@ -1,5 +1,8 @@
 <!doctype html>
 <html lang="en">
+  {% assign project_github_url = page.project_github_url | default: site.github_url %}
+  {% assign tester_application_path = page.tester_application_path | default: '/product-testing/' %}
+  {% assign verification_label = page.verification_label | default: site.data.project.site_meta.verification_label %}
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,7 +43,7 @@
           <span class="theme-toggle-icon" aria-hidden="true">◐</span>
           <span class="theme-toggle-label">Theme</span>
         </button>
-        <a class="header-github" href="{{ site.github_url }}">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="header-github" href="{{ project_github_url }}">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
     <main id="main-content">
@@ -50,15 +53,15 @@
       <div>
         <strong>24Seven.FM Player</strong>
         <p>An unofficial, non-commercial community project. Not affiliated with or endorsed by 24seven.FM or its stations.</p>
-        <p class="site-verification">{{ site.data.project.site_meta.verification_label }}.</p>
+        <p class="site-verification">{{ verification_label }}.</p>
       </div>
       <nav aria-label="Footer navigation">
         <a href="{{ '/features/' | relative_url }}">Features</a>
         <a href="{{ '/privacy/' | relative_url }}">Privacy notice</a>
-        <a href="{{ '/product-testing/' | relative_url }}">Closed Alpha access</a>
+        <a href="{{ tester_application_path | relative_url }}">Closed Alpha access</a>
         <a href="https://dev.jamesjennison.net/">Developer workspace <span aria-hidden="true">↗</span></a>
         <a href="https://player.jamesjennison.net/tester-portal.php">Developer / Tester Sign In <span aria-hidden="true">↗</span></a>
-        <a href="{{ site.github_url }}/issues">Report an app issue</a>
+        <a href="{{ project_github_url }}/issues">Report an app issue</a>
         <a href="{{ site.master_url }}">JamesJennison.net</a>
         <a href="{{ site.status_url }}">Service status</a>
       </nav>

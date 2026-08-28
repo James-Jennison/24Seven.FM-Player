@@ -71,6 +71,17 @@ $_POST['tvPlatformVersion'] = 'Android TV 14';
 $_POST['tvDeviceClass'] = 'streamer';
 expectIntake(applicationFromRequest()['products'] === ['android_tv'], 'Android TV-only applications must be accepted with TV device coverage.');
 
+$_POST = validApplication();
+$_POST['products'] = ['android_tv'];
+unset($_POST['device'], $_POST['androidVersion'], $_POST['deviceFormFactor']);
+$_POST['tvDevice'] = 'Example Google TV';
+$_POST['tvPlatformVersion'] = 'Android TV 14';
+$_POST['tvDeviceClass'] = 'streamer';
+$_POST['recruitmentSource'] = 'tv_project_site';
+$tvApplication = applicationFromRequest();
+expectIntake($tvApplication['device'] === '' && $tvApplication['device_form_factor'] === null, 'TV-only intake must not require a mobile device profile.');
+expectIntake(signupConfirmationEmail('tv_project_site', ['android_tv'])['subject'] === 'Thanks for signing up to test 24Seven.FM TV', 'TV project-site intake must use a TV-specific confirmation.');
+
 expectIntake(turnstileVerificationAccepted(['success' => true, 'action' => TURNSTILE_ACTION, 'hostname' => TURNSTILE_HOSTNAME]), 'A matching Turnstile verification must be accepted.');
 expectIntake(!turnstileVerificationAccepted(['success' => true, 'action' => 'turnstile-test', 'hostname' => TURNSTILE_HOSTNAME]), 'A Turnstile action mismatch must be rejected.');
 expectIntake(!turnstileVerificationAccepted(['success' => true, 'action' => TURNSTILE_ACTION, 'hostname' => 'example.test']), 'A Turnstile hostname mismatch must be rejected.');
@@ -155,6 +166,13 @@ expectIntake(is_string($projectScript) && str_contains($projectScript, "requeste
 expectIntake(is_string($projectScript) && str_contains($projectScript, 'tester-application-progress') && str_contains($projectScript, 'firstInvalidControl'), 'Application wizard must gate each step without changing the receiver contract.');
 expectIntake(str_contains($form, 'class="cf-turnstile" data-sitekey="0x4AAAAAAEPR2A0JwM5Qhrvt" data-action="alpha-tester-interest"'), 'The Alpha signup form must embed its dedicated Turnstile action.');
 expectIntake(!str_contains($form, 'name="username"') && !str_contains($form, 'name="password"'), 'The form must not collect credentials.');
+
+$tvForm = file_get_contents(dirname(__DIR__) . '/privacy-site/tv/testing/index.html');
+expectIntake(is_string($tvForm), 'Unable to inspect the TV tester-interest form.');
+foreach (['permalink: /tv/testing/', 'name="recruitmentSource" value="tv_project_site"', 'name="products[]" value="android_tv"', 'name="tvDevice"', 'name="tvPlatformVersion"', 'name="tvDeviceClass"', 'value="dpad_navigation"', 'value="sleep_timer"', 'value="idle_visualizer"', 'value="privacy_safe_diagnostics"', 'class="cf-turnstile" data-sitekey="0x4AAAAAAEPR2A0JwM5Qhrvt" data-action="alpha-tester-interest"'] as $needle) {
+    expectIntake(str_contains($tvForm, $needle), "TV form contract is missing {$needle}");
+}
+expectIntake(!str_contains($tvForm, 'accounts_favorites') && !str_contains($tvForm, 'request_safety') && !str_contains($tvForm, 'chat_community') && !str_contains($tvForm, 'android_auto'), 'TV form must not solicit mobile-only feature coverage.');
 
 $source = file_get_contents(dirname(__DIR__) . '/privacy-site/alpha-tester-interest.php');
 expectIntake(is_string($source), 'Unable to inspect the tester-interest handler.');

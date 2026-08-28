@@ -29,6 +29,8 @@ EXPECTED_PAGES = {
     "/dev/resources/": "dev/resources/index.html",
     "/privacy/": "privacy/index.html",
     "/tv/": "tv/index.html",
+    "/tv/features/": "tv/features/index.html",
+    "/tv/testing/": "tv/testing/index.html",
     "/turnstile-test/": "turnstile-test/index.html",
     "/404.html": "404.html",
 }

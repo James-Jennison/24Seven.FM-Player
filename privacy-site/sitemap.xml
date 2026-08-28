@@ -18,4 +18,12 @@ permalink: /sitemap.xml
     <loc>{{ '/tv/' | absolute_url }}</loc>
     <lastmod>{{ site.data.project.site_meta.verified }}</lastmod>
   </url>
+  <url>
+    <loc>{{ '/tv/features/' | absolute_url }}</loc>
+    <lastmod>{{ site.data.project.site_meta.verified }}</lastmod>
+  </url>
+  <url>
+    <loc>{{ '/tv/testing/' | absolute_url }}</loc>
+    <lastmod>{{ site.data.project.site_meta.verified }}</lastmod>
+  </url>
 </urlset>
