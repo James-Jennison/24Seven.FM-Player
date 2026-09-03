@@ -6,9 +6,11 @@ on:
     paths:
       - PRIVACY.md
       - privacy-site/**
+      - cast-receiver/**
       - docs/play-store-assets/**
       - scripts/prepare-project-site.sh
       - scripts/build-project-site.sh
+      - scripts/stage-cast-receiver.sh
       - scripts/prepare-pages-transition.sh
       - scripts/validate-project-site.py
       - scripts/validate-project-site.sh
@@ -18,9 +20,11 @@ on:
     paths:
       - PRIVACY.md
       - privacy-site/**
+      - cast-receiver/**
       - docs/play-store-assets/**
       - scripts/prepare-project-site.sh
       - scripts/build-project-site.sh
+      - scripts/stage-cast-receiver.sh
       - scripts/prepare-pages-transition.sh
       - scripts/validate-project-site.py
       - scripts/validate-project-site.sh
@@ -60,11 +64,15 @@ jobs:
       - name: Stage public Tester Task metadata
         run: sudo install -m 0644 privacy-site/_data/tester_tasks.json _site/assets/tester-tasks.json
 
+      - name: Stage custom Cast receiver
+        run: sudo bash scripts/stage-cast-receiver.sh
+
       - name: Validate dedicated-domain artifact
         run: |
           node --check privacy-site/assets/project.js
           node --check privacy-site/assets/theme-init.js
           node --check privacy-site/assets/private-tester-queue.js
+          node --check _site/cast/receiver-landscape-v2.js
           python3 scripts/validate-tester-tasks.py
           node scripts/test-private-tester-queue.mjs
           node scripts/test-tester-portal.mjs
