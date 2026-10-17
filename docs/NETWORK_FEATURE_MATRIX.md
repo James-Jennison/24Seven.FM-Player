@@ -16,7 +16,7 @@ membership/request-activity differences remain pending.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Live playback | Yes | Yes | Yes | Yes | Yes | Yes | No | No | PLS/ICY | No | Implemented/verified | Two ordered AAC relays per station |
 | Now-playing title | Yes | Yes | Yes | Yes | Yes | Yes | No | No | ICY | No | Implemented/verified | Composite ICY title preserved |
-| Current artwork | Yes | Yes | Yes | Yes | Yes | Yes | No | No | JSON + station image | No | Implemented/verified | Event-driven, station-hosted only |
+| Current artwork | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Official v1 now-playing.php feed (legacy JSON fallback) + station image | No | Implemented/verified | Event-driven, station-hosted only |
 | Upcoming queue | Extended | Extended | Extended | Compact | Extended | Yes | No | No | HTML/JSON | No | Implemented/verified | 60-second shared minimum; up to 30 rows on extended feeds |
 | Played history | Extended | Extended | Extended | Compact | Extended | Yes | No | No | HTML/JSON | No | Implemented/verified | Current app shows recent rows, not full archive pagination |
 | Request attribution/message display | Yes | Observed structure not message-verified | Same | Compact feed lacks fields | Same | Yes | No | No | Extended queue HTML | No | Implemented where supplied | SST message verified end to end |

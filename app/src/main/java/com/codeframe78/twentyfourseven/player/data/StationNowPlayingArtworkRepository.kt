@@ -24,11 +24,58 @@ class StationNowPlayingArtworkRepository internal constructor(
     override suspend fun fetchArtwork(stationId: StationId): String? =
         fetchNowPlaying(stationId)?.artworkUrl
 
-    override suspend fun fetchNowPlaying(stationId: StationId): NowPlayingState? = withContext(Dispatchers.IO) {
+    override suspend fun fetchNowPlaying(stationId: StationId): NowPlayingState? {
+        val feedPath = registryFeedUrl(stationId) ?: OFFICIAL_FEED_PATH
+        val official = runCatching { fetch(stationId, feedPath) { json, origin ->
+            parser.parseOfficialFeed(json, origin, stationId)
+        } }
+        // An answered feed (even "unavailable") is authoritative; only fall back when it failed.
+        if (official.isSuccess) return official.getOrNull()
+        return fetch(stationId, LEGACY_FEED_PATH) { json, origin -> parser.parseNowPlaying(json, origin, stationId) }
+    }
+
+    // station-feeds.json is the documented discovery registry (https://24seven.fm/developers.php).
+    // It is cached and only supplies each station's feed URL; the fetch still pins the station's origin.
+    private suspend fun registryFeedUrl(stationId: StationId): String? {
+        val now = System.currentTimeMillis()
+        val cached = registryCache
+        val feeds = if (cached != null && now - cached.fetchedAt < REGISTRY_TTL_MILLIS) {
+            cached.feeds
+        } else {
+            val fetched = runCatching { fetchRegistry() }.getOrNull()
+            if (fetched != null) registryCache = RegistryCache(now, fetched)
+            fetched ?: cached?.feeds
+        }
+        return feeds?.get(registryIds[stationId.canonicalized()] ?: stationId.canonicalized().value)
+    }
+
+    private suspend fun fetchRegistry(): Map<String, String> = withContext(Dispatchers.IO) {
+        val connection = connectionFactory(URI(REGISTRY_URL))
+        try {
+            connection.connectTimeout = REQUEST_TIMEOUT_MILLIS
+            connection.readTimeout = REQUEST_TIMEOUT_MILLIS
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            if (connection.responseCode !in 200..299) throw IOException("Registry returned HTTP ${connection.responseCode}")
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use {
+                it.readBounded(MAX_RESPONSE_CHARACTERS)
+            }
+            parseRegistry(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private suspend fun fetch(
+        stationId: StationId,
+        path: String,
+        parse: (String, String) -> NowPlayingState?,
+    ): NowPlayingState? = withContext(Dispatchers.IO) {
         val domain = domains[stationId.canonicalized()] ?: throw IOException("Unsupported station")
         val origin = "https://$domain/"
         val expectedOrigin = URI(origin)
-        var uri = expectedOrigin.resolve("soap/FM24sevenJSON.php?action=GetCurrentlyPlaying")
+        var uri = expectedOrigin.resolve(path)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             TrustedStationNavigation.requireSameHttpsOrigin(uri, expectedOrigin)
             val connection = connectionFactory(uri)
@@ -53,7 +100,7 @@ class StationNowPlayingArtworkRepository internal constructor(
                 val response = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
                     reader.readBounded(MAX_RESPONSE_CHARACTERS)
                 }
-                return@withContext parser.parseNowPlaying(response, origin, stationId)
+                return@withContext parse(response, origin)
             } finally {
                 connection.disconnect()
             }
@@ -61,8 +108,33 @@ class StationNowPlayingArtworkRepository internal constructor(
         throw IOException("Station request did not complete")
     }
 
-    private companion object {
-        const val USER_AGENT = "24Seven.FM-Player/0.1 (Android; unofficial non-commercial client)"
+    private data class RegistryCache(val fetchedAt: Long, val feeds: Map<String, String>)
+
+    @Volatile
+    private var registryCache: RegistryCache? = null
+
+    internal companion object {
+        /** Maps registry station id -> now_playing_json URL; ignores unknown fields and invalid entries. */
+        fun parseRegistry(json: String): Map<String, String> {
+            val root = JSONObject(json)
+            if (root.optInt("schema_version", 0) != 1) throw IOException("Unsupported registry schema")
+            val stations = root.getJSONArray("stations")
+            return buildMap {
+                for (i in 0 until stations.length()) {
+                    val entry = stations.optJSONObject(i) ?: continue
+                    val id = entry.optString("id", "").takeIf(String::isNotBlank) ?: continue
+                    val feed = entry.optString("now_playing_json", "").takeIf { it.startsWith("https://") } ?: continue
+                    put(id, feed)
+                }
+            }
+        }
+
+        const val REGISTRY_URL = "https://24seven.fm/station-feeds.json"
+        const val REGISTRY_TTL_MILLIS = 6 * 60 * 60 * 1000L
+        val registryIds = mapOf(StationId("1980s") to "80s")
+        const val USER_AGENT = "24Seven.FM-Player/0.1 (Android; official 24seven.FM app)"
+        const val OFFICIAL_FEED_PATH = "now-playing.php"
+        const val LEGACY_FEED_PATH = "soap/FM24sevenJSON.php?action=GetCurrentlyPlaying"
         const val REQUEST_TIMEOUT_MILLIS = 10_000
         const val MAX_RESPONSE_CHARACTERS = 64_000
         const val MAX_REDIRECTS = 5
@@ -121,6 +193,34 @@ internal class CurrentTrackArtworkParser {
                 track = track,
             )
         }
+    }
+
+    /** Parses the documented schema-version-1 feed at https://24seven.fm/developers.php. */
+    fun parseOfficialFeed(json: String, baseUrl: String, stationId: StationId): NowPlayingState? {
+        val response = JSONObject(json)
+        if (response.optInt("schema_version", 0) != 1) throw IOException("Unsupported feed schema")
+        val origin = URI(baseUrl)
+        val track = response.optJSONObject("track")
+        if (response.optString("status") != "playing" || track == null) return null
+        val artist = track.optString("artist", "").decodeHtmlEntities()?.normalizeTrailingTheArticle()
+        val title = track.optString("title", "").decodeHtmlEntities()?.normalizeTrailingTheArticle()
+        val album = track.optString("album", "").decodeHtmlEntities()
+        val displayTitle = listOfNotNull(artist, title).joinToString(" - ").takeIf(String::isNotBlank)
+            ?: return null
+        val artworkUrl = response.optString("artwork_url", "")
+            .trim()
+            .takeIf(String::isNotEmpty)
+            ?.let { runCatching { origin.resolve(it) }.getOrNull() }
+            ?.takeIf { isSafeStationUrl(it, origin) }
+            ?.toString()
+        return NowPlayingState(
+            stationId = stationId,
+            displayTitle = displayTitle,
+            artworkUrl = artworkUrl,
+            artist = artist,
+            album = album,
+            track = title,
+        )
     }
 
     private fun isSafeStationUrl(candidate: URI, origin: URI): Boolean =
