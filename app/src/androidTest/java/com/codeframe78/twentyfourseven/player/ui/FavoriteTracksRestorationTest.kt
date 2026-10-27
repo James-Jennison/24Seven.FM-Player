@@ -3,6 +3,9 @@ package com.codeframe78.twentyfourseven.player.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,11 +20,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.codeframe78.twentyfourseven.player.domain.AuthState
 import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
-import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
+import com.codeframe78.twentyfourseven/player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
 import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesState
 import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesStatus
@@ -128,6 +133,86 @@ class FavoriteTracksRestorationTest {
         assertFilter("target")
         assertCount("2 of 3 tracks")
         assertRowOrder(2, 1)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun restoresSortAcrossAdaptiveLayoutChange() {
+        val phoneSize = DpSize(480.dp, 1000.dp)
+        val tabletSize = DpSize(1000.dp, 600.dp)
+        val windowSize = mutableStateOf(phoneSize)
+        val state = mutableStateOf(fixtureState(station))
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(windowSize.value),
+            ) {
+                MaterialTheme {
+                    RadioApp(
+                        state = state.value,
+                        onSelectStation = {},
+                        onSelectDestination = { destination ->
+                            state.value = state.value.copy(destination = destination)
+                        },
+                        onPlay = {},
+                        onPause = {},
+                        onStop = {},
+                        onRefreshQueue = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("phone_navigation_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertDoesNotExist()
+        assertSort("Favorites order")
+        assertRowOrder(1, 2, 3)
+        selectTrackNameSort()
+        assertSort("Track Name")
+        assertRowOrder(2, 3, 1)
+
+        // Resize the same RadioApp through its real adaptive branch.
+        composeRule.runOnIdle { windowSize.value = tabletSize }
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("phone_navigation_bar").assertDoesNotExist()
+        assertSort("Track Name")
+        assertRowOrder(2, 3, 1)
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertIsDisplayed()
+        assertSort("Track Name")
+        assertRowOrder(2, 3, 1)
+
+        replaceFilter("target")
+        assertFilter("target")
+        assertCount("2 of 3 tracks")
+        assertRowOrder(2, 1)
+        selectView("favorites_view_ranking")
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+
+        composeRule.runOnIdle { windowSize.value = phoneSize }
+        composeRule.onNodeWithTag("phone_navigation_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertDoesNotExist()
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag("phone_navigation_bar").assertIsDisplayed()
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+        selectView("favorites_view_all")
+        assertSort("Track Name")
+        assertFilter("target")
+        assertCount("2 of 3 tracks")
+        assertRowOrder(2, 1)
+
+        // Leaving Favorites must still discard its presentation choices.
+        selectView("favorites_view_ranking")
+        composeRule.onNodeWithText("Player").performClick()
+        composeRule.onNodeWithTag("favorite_tracks_list").assertDoesNotExist()
+        composeRule.onNodeWithText("Favorites").performClick()
+        assertResetState()
+        restoration.emulateSavedInstanceStateRestore()
+        assertResetState()
     }
 
     private fun fixtureState(selected: Station) = MainUiState(

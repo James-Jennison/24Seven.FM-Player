@@ -343,11 +343,20 @@ private fun RadioAppContent(
     trackActions: TrackActions,
 ) {
     var showTerms by rememberSaveable { mutableStateOf(false) }
+    var favoritesFilter by rememberSaveable(state.selectedStation?.id?.value, state.destination) { mutableStateOf("") }
+    var favoritesSortOrder by rememberSaveable(state.selectedStation?.id?.value, state.destination) { mutableStateOf(FavoriteTrackSortOrder.Position) }
+    var favoritesShowRanking by rememberSaveable(state.selectedStation?.id?.value, state.destination) { mutableStateOf(false) }
+    val favoritesPresentation = FavoritesPresentation(favoritesFilter, favoritesSortOrder, favoritesShowRanking)
+    val onFavoritesPresentationChange: (FavoritesPresentation) -> Unit = { presentation ->
+        favoritesFilter = presentation.filter
+        favoritesSortOrder = presentation.sortOrder
+        favoritesShowRanking = presentation.showRanking
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (usesNavigationRail(maxWidth, maxHeight)) {
-            TabletShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+            TabletShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions, favoritesPresentation = favoritesPresentation, onFavoritesPresentationChange = onFavoritesPresentationChange) { showTerms = true }
         } else {
-            PhoneShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+            PhoneShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions, favoritesPresentation = favoritesPresentation, onFavoritesPresentationChange = onFavoritesPresentationChange) { showTerms = true }
         }
     }
     if (showTerms) {
@@ -399,6 +408,8 @@ private fun PhoneShell(
     isCoverDisplay: Boolean,
     onOpenAppGuide: () -> Unit,
     trackActions: TrackActions,
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
     onReviewTerms: () -> Unit,
 ) {
     val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
@@ -448,7 +459,7 @@ private fun PhoneShell(
             }
         },
     ) { padding ->
-        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions)
+        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions, favoritesPresentation, onFavoritesPresentationChange)
     }
     if (state.destination != MainDestination.Favorites && state.album == null) {
         RequestResultDialog(state, onCancelRequest)
@@ -509,6 +520,8 @@ private fun TabletShell(
     communitySafetyActions: CommunitySafetyActions,
     onOpenAppGuide: () -> Unit,
     trackActions: TrackActions,
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
     onReviewTerms: () -> Unit,
 ) {
     val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
@@ -552,7 +565,7 @@ private fun TabletShell(
                 }
             },
         ) { padding ->
-            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions)
+            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions, favoritesPresentation = favoritesPresentation, onFavoritesPresentationChange = onFavoritesPresentationChange)
         }
         if (state.destination != MainDestination.Favorites && state.album == null) {
             RequestResultDialog(state, onCancelRequest)
@@ -648,6 +661,8 @@ private fun DestinationContent(
     onReviewTerms: () -> Unit,
     isCoverDisplay: Boolean = false,
     trackActions: TrackActions = TrackActions(),
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
 ) {
     when (state.destination) {
         MainDestination.Player -> AdaptivePlayerScreen(
@@ -668,6 +683,8 @@ private fun DestinationContent(
             onPrepareRequest = onPrepareFavoriteRequest,
             onCancelRequest = onCancelRequest,
             onOpenAccount = { onSelectDestination(MainDestination.More) },
+            presentation = favoritesPresentation,
+            onPresentationChange = onFavoritesPresentationChange,
         )
         MainDestination.Chat -> ChatScreen(state, padding, onRefreshChat, onSendChatMessage, communitySafetyActions, onReviewTerms)
         MainDestination.Queue -> QueueScreen(state, padding, onRefreshQueue, communitySafetyActions)
@@ -855,7 +872,6 @@ private fun ChatMessages(
                                             kind = AbuseReportKind.User,
                                             source = AbuseReportSource.Chat,
                                             reportedUser = message.authorDisplayName,
-                                            displayedTimestamp = message.postedAtLabel,
                                         ),
                                     )
                                 },
@@ -960,6 +976,14 @@ private fun CommunityMessageMenu(
                 },
             )
         }
+        DropdownMenuItem(
+            text = { Text("Block $author") },
+            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onBlockUser()
+            },
+        )
         onReportContent?.let { reportContent ->
             DropdownMenuItem(
                 text = { Text("Report content") },
@@ -976,14 +1000,6 @@ private fun CommunityMessageMenu(
             onClick = {
                 onDismiss()
                 onReportUser()
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("Block user") },
-            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onBlockUser()
             },
         )
     }
@@ -1069,44 +1085,42 @@ private fun AgeScreenFields(
     var month by rememberSaveable { mutableStateOf("") }
     var day by rememberSaveable { mutableStateOf("") }
     var year by rememberSaveable { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = month,
-            onValueChange = { month = it.filter(Char::isDigit).take(2) },
+            month,
+            { month = it.filter(Char::isDigit).take(2) },
             label = { Text("Month") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f).testTag("age_month"),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         OutlinedTextField(
-            value = day,
-            onValueChange = { day = it.filter(Char::isDigit).take(2) },
+            day,
+            { day = it.filter(Char::isDigit).take(2) },
             label = { Text("Day") },
+            modifier = Modifier.weight(1f).testTag("age_day"),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.weight(1f).testTag("age_day"),
         )
         OutlinedTextField(
-            value = year,
-            onValueChange = { year = it.filter(Char::isDigit).take(4) },
+            year,
+            { year = it.filter(Char::isDigit).take(4) },
             label = { Text("Year") },
+            modifier = Modifier.weight(1.3f).testTag("age_year"),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.weight(1.3f).testTag("age_year"),
         )
     }
-    state.communitySafety.ageGateErrorMessage?.let {
+    state.communitySafety.errorMessage?.let {
         Spacer(Modifier.height(8.dp))
         Text(it, color = MaterialTheme.colorScheme.error)
     }
     Spacer(Modifier.height(12.dp))
     Button(
-        onClick = {
-            onSubmit(year.toIntOrNull() ?: 0, month.toIntOrNull() ?: 0, day.toIntOrNull() ?: 0)
-        },
-        enabled = year.length == 4 && month.isNotBlank() && day.isNotBlank(),
+        onClick = { onSubmit(year.toIntOrNull() ?: 0, month.toIntOrNull() ?: 0, day.toIntOrNull() ?: 0) },
+        enabled = month.isNotBlank() && day.isNotBlank() && year.length == 4,
         modifier = Modifier.testTag("submit_age_screen"),
-    ) { Text("Continue") }
+    ) { Text("Check access") }
 }
 
 @Composable
@@ -1339,6 +1353,7 @@ private fun QueueLists(
                                                 kind = AbuseReportKind.Content,
                                                 source = AbuseReportSource.Request,
                                                 reportedUser = requester,
+                                                displayedTimestamp = null,
                                                 contentSnapshot = message,
                                             ),
                                         )
@@ -1396,6 +1411,7 @@ private fun QueueLists(
                                                 kind = AbuseReportKind.Content,
                                                 source = AbuseReportSource.Request,
                                                 reportedUser = requester,
+                                                displayedTimestamp = null,
                                                 contentSnapshot = message,
                                             ),
                                         )
@@ -1501,16 +1517,11 @@ private fun FeatureScreen(title: String, description: String, icon: ImageVector,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(20.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
-        Text(
-            description,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        Text(description, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1675,12 +1686,8 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 6.dp),
         )
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(
-                Modifier.clip(RoundedCornerShape(20.dp)),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                content = content,
-            )
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.fillMaxWidth(), content = content)
         }
     }
 }
@@ -1719,40 +1726,35 @@ private fun CommunityNotificationSection(
         testTag = "more_community_notifications",
     ) {
         Card(Modifier.fillMaxWidth().testTag("community_notification_controls")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Footnote("Alerts only for ${station.shortName}. Message text is never shown in a notification.")
                 SettingSwitchRow(
-                    title = "Mention notifications",
-                    description = "Tells you when your ${station.shortName} name comes up in chat. Members you blocked are ignored.",
+                    title = "Notify when I’m mentioned",
+                    description = "While the app is open, check ${station.shortName} chat for mentions of your signed-in nickname.",
                     checked = enabled,
                     enabled = canChangeSetting,
-                    toggleTag = "chat_mention_notifications_toggle",
-                    toggleDescription = "Notify when my station name is mentioned",
+                    toggleTag = "chat_mentions_enabled",
+                    toggleDescription = "Notify when I am mentioned in ${station.shortName} chat",
                     onCheckedChange = { onSetChatMentionsEnabled(station.id, it) },
                 )
                 if (!eligible) {
-                    Footnote(
-                        if (enabled) {
-                            "Paused until you sign in and show community content for this station. You can still turn it off."
-                        } else {
-                            "Sign in and show community content for this station to turn this on."
-                        },
-                    )
+                    Footnote("Sign in and show community content to enable mention alerts. You can always turn existing alerts off.")
                 }
                 SettingSwitchRow(
                     title = "Keep watching when the app is closed",
-                    description = "Checks ${station.shortName} chat about once a minute. Android shows an ongoing notification with a Stop action.",
+                    description = "Check about once a minute with an ongoing Android notification and a Stop action. This can use data and battery.",
                     checked = monitorEnabled,
                     enabled = canChangeMonitor,
-                    toggleTag = "foreground_chat_mention_monitor_toggle",
-                    toggleDescription = "Monitor chat mentions while the app is closed",
+                    toggleTag = "foreground_chat_monitor_enabled",
+                    toggleDescription = "Keep watching ${station.shortName} chat when the app is closed",
                     onCheckedChange = { onSetForegroundChatMentionMonitorEnabled(station.id, it) },
                 )
                 if (!enabled && eligible) Footnote("Turn on mention notifications first.")
                 Footnote(
                     if (monitorEnabled) {
-                        "Watching stops if you sign out or hide community content. Message text is never shown in notifications."
+                        "Watching stops if you sign out or hide community content for this station."
                     } else {
-                        "With the app open, mentions are noticed while Chat refreshes. Message text is never shown in notifications."
+                        "Android notification permission is requested when alerts are first enabled."
                     },
                 )
             }
@@ -1860,19 +1862,14 @@ private fun FeedbackSection(
         testTag = "more_feedback",
     ) {
         Card(Modifier.fillMaxWidth().testTag("feedback_card")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Footnote("Opens a reviewed email draft. Nothing is sent until you choose to send it in your email app.")
                 Box {
                     OutlinedButton(
                         onClick = { categoryMenuOpen = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("feedback_category")
-                            .semantics { contentDescription = "Category: ${category.label}" },
+                        modifier = Modifier.fillMaxWidth().testTag("feedback_category"),
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("About", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(category.label)
-                        }
+                        Text("Category: ${category.label}", modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
                         Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                     }
                     DropdownMenu(
@@ -1893,19 +1890,19 @@ private fun FeedbackSection(
                 }
                 OutlinedTextField(
                     value = description,
-                    onValueChange = { description = it.take(1_000) },
-                    modifier = Modifier.fillMaxWidth().testTag("feedback_description"),
+                    onValueChange = { description = it.take(2_000) },
                     label = { Text("What happened? (optional)") },
-                    supportingText = { Text("Leave out passwords, codes, and private messages. ${description.length}/1,000") },
                     minLines = 3,
                     maxLines = 6,
+                    supportingText = { Text("Do not include passwords, private messages, or other sensitive details.") },
+                    modifier = Modifier.fillMaxWidth().testTag("feedback_description"),
                 )
                 SettingSwitchRow(
                     title = "Attach diagnostics",
-                    description = "App and Android version, device model, station, and recent playback states. Never account data, messages, or logs.",
+                    description = "Only the fixed technical details shown under In-app diagnostics.",
                     checked = includeDiagnostics,
                     toggleTag = "feedback_include_diagnostics",
-                    toggleDescription = "Include privacy-safe diagnostics",
+                    toggleDescription = "Attach diagnostics to feedback",
                     onCheckedChange = { includeDiagnostics = it },
                 )
                 Button(
@@ -1913,14 +1910,16 @@ private fun FeedbackSection(
                         feedbackUi.actions.onReviewEmail(
                             FeedbackSubmission(
                                 category = category,
-                                optionalDescription = description,
+                                description = description.trim(),
+                                diagnostics = diagnosticReport.takeIf { includeDiagnostics },
                             ),
-                            diagnosticReport.takeIf { includeDiagnostics },
                         )
                     },
                     modifier = Modifier.fillMaxWidth().testTag("feedback_review_email"),
-                ) { Text("Review email draft") }
-                Footnote("Opens a draft in your email app. Nothing is sent until you send it there, and the Player cannot confirm delivery.")
+                ) { Text("Review email") }
+                feedbackUi.errorMessage?.let { error ->
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
@@ -1948,73 +1947,32 @@ private fun CommunitySafetySection(
         testTag = "more_community_safety",
     ) {
         Card(Modifier.fillMaxWidth().testTag("community_safety_controls")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                val canToggle = safety.ageGateStatus == AgeGateStatus.Adult && safety.hasAcceptedCurrentTerms
-                val shown = canToggle && safety.communityContentVisible
-                StatusTile(
-                    icon = if (shown) Icons.Default.Visibility else if (canToggle) Icons.Default.VisibilityOff else Icons.Default.Shield,
-                    tint = when {
-                        shown -> MaterialTheme.colorScheme.primary
-                        canToggle || safety.ageGateStatus == AgeGateStatus.Underage -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.secondary
-                    },
-                    headline = if (canToggle) "Community content" else status,
-                    detail = when {
-                        safety.ageGateStatus == AgeGateStatus.Underage ->
-                            "Playback stays available. This adult network's chat and request credits are not."
-                        safety.ageGateStatus == AgeGateStatus.NotCompleted ->
-                            "Enter your date of birth to decide access. The date itself is not saved."
-                        !safety.hasAcceptedCurrentTerms -> "Accept the Terms of Participation to see chat and request credits."
-                        shown -> "Shown. Chat and request credits are visible."
-                        else -> "Hidden. Chat and request credits are not shown."
-                    },
-                ) {
-                    if (canToggle) {
-                        Switch(
-                            checked = safety.communityContentVisible,
-                            onCheckedChange = { actions.onSetCommunityContentVisible(!safety.communityContentVisible) },
-                            modifier = Modifier
-                                .testTag("toggle_community_content")
-                                .semantics { contentDescription = "Show community content" },
-                        )
-                    }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Footnote(status)
+                if (safety.ageGateStatus == AgeGateStatus.Adult && safety.hasAcceptedCurrentTerms) {
+                    SettingSwitchRow(
+                        title = "Show mature community content",
+                        description = "Chat and public request credits may contain mature themes or explicit language.",
+                        checked = safety.communityContentVisible,
+                        toggleTag = "community_content_visible",
+                        toggleDescription = "Show mature community content",
+                        onCheckedChange = actions.onSetCommunityContentVisible,
+                    )
                 }
-                when (safety.ageGateStatus) {
-                    AgeGateStatus.NotCompleted -> AgeScreenFields(state, actions.onSubmitAgeScreen)
-                    AgeGateStatus.Underage -> Unit
-                    AgeGateStatus.Adult -> if (safety.hasAcceptedCurrentTerms) {
-                        TextButton(onClick = onReviewTerms, modifier = Modifier.testTag("open_terms_from_more")) {
-                            Text("Terms of Participation")
-                        }
-                    } else {
-                        Button(onClick = onReviewTerms, modifier = Modifier.testTag("open_terms_from_more")) {
-                            Text("Review and accept terms")
-                        }
-                    }
+                TextButton(onClick = onReviewTerms, modifier = Modifier.testTag("review_terms_from_more")) {
+                    Icon(Icons.Default.Policy, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Terms of Participation")
+                }
+                if (safety.ageGateStatus == AgeGateStatus.NotCompleted) {
+                    AgeScreenFields(state, actions.onSubmitAgeScreen)
                 }
                 val blocked = selectedStation?.let { station ->
                     safety.blockedUsers.filter { it.stationId == station.id }
                 }.orEmpty()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Blocked on ${selectedStation?.shortName ?: "this station"}",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (blocked.isNotEmpty()) {
-                        Text(
-                            blocked.size.toString(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                Text("Blocked members", style = MaterialTheme.typography.titleSmall)
                 if (blocked.isEmpty()) {
-                    Text(
-                        "Nobody is blocked.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Footnote("No members blocked on this station.")
                 } else {
                     blocked.forEach { user ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2048,9 +2006,12 @@ private fun StatusTile(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
-            Column(Modifier.weight(1f)) {
-                Text(headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(headline, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             trailing?.invoke()
@@ -2070,11 +2031,11 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -2100,18 +2061,15 @@ private fun SettingChoiceRow(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            description?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
@@ -2132,25 +2090,25 @@ private fun MoreRow(
     onClick: () -> Unit,
     trailing: @Composable () -> Unit,
 ) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            icon?.let {
-                Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            trailing()
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon?.let {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp)) }
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing()
     }
 }
 
@@ -2179,31 +2137,22 @@ internal fun MoreDisclosure(
 ) {
     var expanded by rememberSaveable(testTag) { mutableStateOf(false) }
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "disclosure")
-    MoreRow(
-        title,
-        summary,
-        icon,
-        Modifier
-            .testTag(testTag)
-            .semantics { contentDescription = "$title, ${if (expanded) "expanded" else "collapsed"}" },
-        onClick = { expanded = !expanded },
-    ) {
-        Icon(
-            Icons.Default.ExpandMore,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.rotate(chevron),
-        )
-    }
-    if (expanded) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
+    Column {
+        MoreRow(title, summary, icon, Modifier.testTag(testTag), { expanded = !expanded }) {
+            Icon(
+                Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.rotate(chevron),
+            )
+        }
+        if (expanded) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -2216,33 +2165,17 @@ private fun SecondaryContentSection(
     if (!station.capabilities.supportsSecondaryContent || station.secondaryPages.isEmpty()) {
         return
     }
-    Column(
-        Modifier.fillMaxWidth().testTag("secondary_content_directory"),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().testTag("secondary_content_directory")) {
         station.secondaryPages.forEach { page ->
             val opensEmail = page.kind == StationPageKind.Contact
-            MoreRow(
+            MoreLink(
                 title = page.title,
-                summary = if (opensEmail) {
-                    "${page.description.trimEnd().trimEnd('.')}. Opens a reviewed draft in your email app."
-                } else {
-                    page.description
-                },
+                summary = page.description,
                 icon = if (opensEmail) Icons.Default.Email else Icons.AutoMirrored.Filled.OpenInNew,
-                modifier = Modifier
-                    .testTag("secondary_content_${page.kind.name.lowercase()}")
-                    .semantics {
-                        contentDescription = if (opensEmail) {
-                            "Email ${page.title} for ${station.name}"
-                        } else {
-                            "Open ${page.title} for ${station.name} in browser"
-                        }
-                    },
+                testTag = "secondary_content_${page.kind.name}",
+                trailingIcon = if (opensEmail) Icons.Default.Email else Icons.AutoMirrored.Filled.OpenInNew,
                 onClick = { onOpenStationPage(page) },
-            ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            )
         }
     }
 }
@@ -2264,8 +2197,8 @@ private fun DevicePreferencesSection(
     Card(Modifier.fillMaxWidth().testTag("device_station_preferences")) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SettingChoiceRow(
-                title = "Resume where I left off",
-                description = lastStation?.let { "Last played: ${it.name}" } ?: "The last station selected on this device",
+                title = "Resume where you left off",
+                description = lastStation?.let { "Last station: ${it.name}" } ?: "Open the last station you selected.",
                 selected = resumes,
                 modifier = Modifier.testTag("startup_use_last_station"),
                 onClick = onUseLastStationAtStartup,
@@ -2274,21 +2207,22 @@ private fun DevicePreferencesSection(
             if (!resumes && fixedStation != null && fixedStation.id != current?.id) {
                 SettingChoiceRow(
                     title = "Always start with ${fixedStation.name}",
-                    description = null,
+                    description = "Your saved startup station.",
                     selected = true,
+                    modifier = Modifier.testTag("startup_saved_station"),
                     onClick = {},
                 )
             }
             SettingChoiceRow(
-                title = "Always start with ${current?.name ?: "the selected station"}",
-                description = "The station selected now",
-                selected = !resumes && fixedStation != null && fixedStation.id == current?.id,
+                title = current?.let { "Always start with ${it.name}" } ?: "Always start with the current station",
+                description = "Choose the station currently open.",
+                selected = !resumes && current != null && fixedStation?.id == current.id,
                 enabled = current != null,
                 modifier = Modifier.testTag("startup_use_current_station"),
                 onClick = { current?.id?.let(onSetStartupStation) },
             )
             if (!resumes && fixedStation == null) {
-                Footnote("Your saved startup station is no longer available, so the Player picks one for you.")
+                Footnote("Your saved startup station is no longer supported. Choose the current station or resume the last one.")
             }
         }
     }
@@ -2378,88 +2312,49 @@ private fun ListenerActivitySection(
     if (showTitle) Text("Request activity", style = MaterialTheme.typography.titleMedium)
     Card(Modifier.fillMaxWidth().testTag("listener_activity_card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val loaded = state.auth?.status == AuthStatus.SignedIn &&
-                activity?.status == ListenerActivityLoadStatus.Ready
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    if (loaded) {
-                        MembershipLine(activity?.membershipTier, activity?.rankTitle, membershipLabel, station.id)
-                    } else {
-                        Text(
-                            "As reported by ${station.shortName}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(station.name, style = MaterialTheme.typography.titleMedium)
+                    Text("Your account and requests", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = state.auth?.status == AuthStatus.SignedIn &&
-                        activity?.status != ListenerActivityLoadStatus.Loading,
-                    modifier = Modifier.testTag("refresh_listener_activity"),
-                ) {
+                IconButton(onClick = onRefresh, enabled = activity?.status != ListenerActivityLoadStatus.Loading) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh request activity")
                 }
             }
             when {
-                state.auth?.status != AuthStatus.SignedIn -> Text(
-                    "Sign in to ${station.shortName} above to see your request activity.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                activity == null || activity.status == ListenerActivityLoadStatus.Idle -> Text(
-                    "Request activity has not been loaded yet.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                activity.status == ListenerActivityLoadStatus.Loading -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(Modifier.size(28.dp))
+                state.auth?.status != AuthStatus.SignedIn -> Footnote("Sign in above to see your membership and request status.")
+                activity == null || activity.status == ListenerActivityLoadStatus.Idle -> Footnote("Request activity has not been loaded yet.")
+                activity.status == ListenerActivityLoadStatus.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
                     Spacer(Modifier.width(12.dp))
                     Text("Loading request activity…")
                 }
                 activity.status == ListenerActivityLoadStatus.Error -> Text(
-                    activity.errorMessage ?: "Request activity could not be loaded right now.",
+                    activity.errorMessage ?: "Request activity could not be loaded.",
                     color = MaterialTheme.colorScheme.error,
                 )
                 else -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MembershipLine(activity.membershipTier, activity.rankTitle, membershipLabel, station.id)
+                    }
                     RequestClockTile(activity.requestReadiness, activity.waitMinutes, readinessLabel)
                     activity.queuedRequestWaitSeconds?.let { seconds ->
                         ListenerStatusRow("Your queued request", queuedRequestLabel(seconds))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Recent requests",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (activity.recentRequests.isNotEmpty()) {
-                            Text(
-                                activity.recentRequests.size.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (activity.recentRequests.isEmpty()) {
-                        Text(
-                            "No recent requests were reported by this station.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        val shown = if (showAllRequests) {
-                            activity.recentRequests
-                        } else {
-                            activity.recentRequests.take(COLLAPSED_REQUEST_HISTORY_ROWS)
-                        }
-                        shown.forEach { request -> RequestHistoryRow(request) }
+                        Text("Recent requests", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         if (activity.recentRequests.size > COLLAPSED_REQUEST_HISTORY_ROWS) {
                             TextButton(
                                 onClick = { showAllRequests = !showAllRequests },
-                                modifier = Modifier.testTag("request_history_toggle"),
-                            ) {
-                                Text(if (showAllRequests) "Show fewer" else "Show all ${activity.recentRequests.size}")
-                            }
+                                modifier = Modifier.testTag("toggle_request_history"),
+                            ) { Text(if (showAllRequests) "Show less" else "Show all ${activity.recentRequests.size}") }
                         }
+                    }
+                    if (activity.recentRequests.isEmpty()) {
+                        Footnote("No recent requests were reported by the station.")
+                    } else {
+                        val shown = if (showAllRequests) activity.recentRequests else activity.recentRequests.take(COLLAPSED_REQUEST_HISTORY_ROWS)
+                        shown.forEach { request -> RequestHistoryRow(request) }
                     }
                 }
             }
@@ -2479,61 +2374,34 @@ private fun MembershipLine(tier: MembershipTier?, rankTitle: String?, descriptio
     }
     Row(
         Modifier.clearAndSetSemantics { contentDescription = "Membership: $description" },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        badge?.let { label ->
-            Surface(shape = RoundedCornerShape(50), color = accent.copy(alpha = 0.18f), contentColor = accent) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
+        if (badge != null) {
+            Surface(shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.18f)) {
+                Text(badge, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         }
-        val rank = rankTitle?.takeIf(String::isNotBlank)
-        Text(
-            rank ?: if (badge == null) description else "",
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Text(rankTitle?.takeIf(String::isNotBlank) ?: if (badge == null) "Membership not reported" else "", style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 /** The request clock as the one thing to read at a glance: whether a request can be sent now, or how long is left. */
 @Composable
 private fun RequestClockTile(readiness: RequestReadiness, waitMinutes: Int?, description: String) {
-    val tint = when (readiness) {
-        RequestReadiness.Ready -> requestAvailableGreen()
-        RequestReadiness.Waiting -> MaterialTheme.colorScheme.secondary
-        RequestReadiness.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val icon = when (readiness) {
-        RequestReadiness.Ready -> Icons.Default.CheckCircle
-        RequestReadiness.Waiting -> Icons.Default.Schedule
-        RequestReadiness.Unknown -> Icons.Default.HelpOutline
-    }
+    val tint = if (readiness == RequestReadiness.Ready) requestAvailableGreen() else MaterialTheme.colorScheme.primary
     val headline = when (readiness) {
-        RequestReadiness.Ready -> "Ready to request"
-        RequestReadiness.Waiting -> waitMinutes?.let { if (it == 1) "Next request in 1 minute" else "Next request in $it minutes" }
-            ?: "Request clock running"
-        RequestReadiness.Unknown -> "Request clock unavailable"
-    }
-    val detail = when (readiness) {
-        RequestReadiness.Ready -> "You can send a request now."
-        RequestReadiness.Waiting -> "Your request clock is counting down."
-        RequestReadiness.Unknown -> "The station did not report it."
+        RequestReadiness.Ready -> "You can request now"
+        RequestReadiness.Waiting -> waitMinutes?.let { if (it == 1) "1 minute to your next request" else "$it minutes to your next request" }
+            ?: "Your request clock is running"
+        RequestReadiness.Unknown -> "Request clock not reported"
     }
     StatusTile(
-        icon = icon,
+        icon = if (readiness == RequestReadiness.Ready) Icons.Default.CheckCircle else Icons.Default.Schedule,
         tint = tint,
         headline = headline,
-        detail = detail,
-        modifier = Modifier
-            .testTag("request_clock")
-            .clearAndSetSemantics { contentDescription = "Request status: $description" },
+        detail = description,
+        modifier = Modifier.testTag("request_clock"),
     )
 }
 
@@ -2546,54 +2414,27 @@ private fun RequestHistoryRow(request: RequestHistoryEntry) {
             .fillMaxWidth()
             .testTag("request_history_${request.position}")
             .opensAlbum(request.albumId, request.albumTitle, request.artworkUrl)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Request ${request.position}: ${request.trackSummary}; $requestedAt"
-            },
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .semantics(mergeDescendants = true) { contentDescription = "Request ${request.position}: ${request.trackSummary}; $requestedAt" }
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             if (request.artworkUrl.isNullOrBlank()) {
-                Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
             } else {
-                AsyncImage(
-                    model = crossfadingImage(request.artworkUrl),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                AsyncImage(model = crossfadingImage(request.artworkUrl), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            artist?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            listOfNotNull(artist, request.albumTitle).takeIf { it.isNotEmpty() }?.let { details ->
+                Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(
-                listOfNotNull(request.albumTitle, requestedAt).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(requestedAt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -2606,23 +2447,17 @@ internal fun splitTrackSummary(summary: String): Pair<String, String?> {
     return summary.substring(0, divider).trim() to artist.ifEmpty { null }
 }
 
-private const val TRACK_SUMMARY_DIVIDER = " \u2014 "
+private const val TRACK_SUMMARY_DIVIDER = " — "
 
 @Composable
 private fun ListenerStatusRow(label: String, value: String) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = "$label: $value" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(16.dp))
-        Text(value, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
     }
 }
 
-private const val COLLAPSED_REQUEST_HISTORY_ROWS = 10
+private const val COLLAPSED_REQUEST_HISTORY_ROWS = 3
 
 /** "VIP member · Admiral (Administrator)": the membership the station reports, then the member's rank when it has one. */
 internal fun membershipLabel(tier: MembershipTier?, rankTitle: String?): String {
@@ -2638,11 +2473,16 @@ internal fun membershipLabel(tier: MembershipTier?, rankTitle: String?): String 
 
 /** How long until the listener's earliest queued request should start, as the station estimates it. */
 internal fun queuedRequestLabel(seconds: Int): String {
-    val minutes = (seconds + 30) / 60
+    val minutes = (seconds + 59) / 60
     return when {
-        seconds < 60 -> "Due shortly"
-        minutes < 60 -> if (minutes == 1) "Plays in about 1 minute" else "Plays in about $minutes minutes"
-        else -> "Plays in about ${minutes / 60} hr ${minutes % 60} min"
+        seconds <= 0 -> "Due now"
+        minutes == 1 -> "About 1 minute"
+        minutes < 60 -> "About $minutes minutes"
+        else -> {
+            val hours = minutes / 60
+            val remainder = minutes % 60
+            if (remainder == 0) "About ${hours}h" else "About ${hours}h ${remainder}m"
+        }
     }
 }
 
@@ -2656,8 +2496,8 @@ internal fun requestTimeLabel(raw: String, currentYear: Int = java.time.Year.now
 }.getOrDefault(raw)
 
 private val STATION_TIMESTAMP = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-private val REQUEST_TIME_LABEL = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy · h:mm a", java.util.Locale.US)
 private val REQUEST_TIME_THIS_YEAR = java.time.format.DateTimeFormatter.ofPattern("MMM d · h:mm a", java.util.Locale.US)
+private val REQUEST_TIME_LABEL = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy · h:mm a", java.util.Locale.US)
 
 @Composable
 private fun AccountCard(
@@ -2685,126 +2525,81 @@ private fun AccountCard(
                     AccountStatusBadge(station.name, station.id, auth.status)
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     AccountStationIdentity(station, palette, isSelectedStation, Modifier.weight(1f))
                     AccountStatusBadge(station.name, station.id, auth.status)
                 }
             }
             if (!station.capabilities.supportsAuthentication) {
-                Text("Account sign in is unavailable for this station.")
+                Footnote("Sign-in is not available for this station.")
                 return@Column
             }
             when (auth.status) {
                 AuthStatus.SignedIn -> {
-                    Text("Signed in as ${auth.displayName.orEmpty()}", fontWeight = FontWeight.Medium)
-                    Button(
-                        onClick = { onSignOut(station.id) },
-                        modifier = Modifier.testTag("account_sign_out_${station.id.value}"),
-                    ) { Text("Sign out") }
-                }
-                AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(28.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(if (auth.status == AuthStatus.SigningIn) "Signing in…" else "Loading sign-in…")
+                    Text("Signed in as ${auth.displayName ?: "member"}", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = { onSignOut(station.id) }, modifier = Modifier.testTag("account_sign_out_${station.id.value}")) {
+                        Text("Sign out")
                     }
                 }
+                AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (auth.status == AuthStatus.SigningIn) "Signing in…" else "Loading sign-in…")
+                }
                 AuthStatus.Unavailable -> {
-                    Button(
-                        onClick = { onRefresh(station.id) },
-                        modifier = Modifier.testTag("account_load_sign_in_${station.id.value}"),
-                    ) { Text("Sign in") }
+                    TextButton(onClick = { onRefresh(station.id) }, modifier = Modifier.testTag("account_load_sign_in_${station.id.value}")) {
+                        Text("Load sign-in")
+                    }
                 }
                 AuthStatus.Expired -> {
-                    Text(
-                        auth.errorMessage ?: "Your saved station session expired. Sign in again.",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Button(
-                        onClick = { onRefresh(station.id) },
-                        modifier = Modifier.testTag("account_sign_in_again_${station.id.value}"),
-                    ) { Text("Sign in again") }
+                    Text(auth.errorMessage ?: "Your saved session expired. Sign in again.", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { onRefresh(station.id) }, modifier = Modifier.testTag("account_sign_in_again_${station.id.value}")) {
+                        Text("Sign in again")
+                    }
                 }
                 AuthStatus.SignedOut, AuthStatus.Error -> {
                     auth.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (auth.challengeImageUrl == null && auth.antiSpamPrompt == null) {
-                        Button(
-                            onClick = { onRefresh(station.id) },
-                            modifier = Modifier.testTag("account_retry_sign_in_${station.id.value}"),
-                        ) { Text("Try again") }
+                        TextButton(onClick = { onRefresh(station.id) }, modifier = Modifier.testTag("account_retry_sign_in_${station.id.value}")) {
+                            Text("Load sign-in")
+                        }
                     } else {
                         OutlinedTextField(
                             username,
                             { username = it },
                             label = { Text("Username") },
                             singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("account_username_${station.id.value}")
-                                .semantics { contentDescription = "Username for ${station.name}" },
+                            modifier = Modifier.fillMaxWidth().testTag("account_username_${station.id.value}"),
                         )
                         OutlinedTextField(
                             password,
                             { password = it },
                             label = { Text("Password") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            visualTransformation = if (passwordVisible) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
-                                IconButton(
-                                    onClick = { passwordVisible = !passwordVisible },
-                                    modifier = Modifier.testTag("account_toggle_password_${station.id.value}"),
-                                ) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (passwordVisible) {
-                                            "Hide password for ${station.shortName}"
-                                        } else {
-                                            "Show password for ${station.shortName}"
-                                        },
-                                    )
+                                TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Text(if (passwordVisible) "Hide" else "Show")
                                 }
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("account_password_${station.id.value}")
-                                .semantics { contentDescription = "Password for ${station.name}" },
+                            modifier = Modifier.fillMaxWidth().testTag("account_password_${station.id.value}"),
                         )
                         auth.challengeImageUrl?.let { imageUrl ->
                             AsyncImage(
                                 model = imageUrl,
-                                contentDescription = "${station.name} security code image",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(112.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White)
-                                    .padding(12.dp),
+                                contentDescription = "${station.name} sign-in security code",
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
                             )
                         }
                         auth.antiSpamPrompt?.let { prompt ->
-                            Text(prompt, fontWeight = FontWeight.Medium)
+                            Text(prompt, style = MaterialTheme.typography.bodyMedium)
                         }
                         OutlinedTextField(
                             securityCode,
-                            { securityCode = it.take(MAX_ANTI_SPAM_ANSWER_LENGTH) },
+                            { securityCode = it },
                             label = { Text(if (auth.antiSpamPrompt == null) "Security code" else "Anti-spam answer") },
                             singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("account_security_code_${station.id.value}")
-                                .semantics {
-                                    contentDescription = if (auth.antiSpamPrompt == null) {
-                                        "Security code for ${station.name}"
-                                    } else {
-                                        "Anti-spam answer for ${station.name}"
-                                    }
-                                },
+                            modifier = Modifier.fillMaxWidth().testTag("account_security_code_${station.id.value}"),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -2814,8 +2609,8 @@ private fun AccountCard(
                                     securityCode = ""
                                 },
                                 modifier = Modifier.testTag("account_sign_in_${station.id.value}"),
-                            ) { Text("Sign in to ${station.shortName}") }
-                            TextButton(onClick = { onRefresh(station.id) }) { Text("New check") }
+                            ) { Text("Sign in") }
+                            TextButton(onClick = { onRefresh(station.id) }) { Text("Refresh code") }
                         }
                     }
                 }
@@ -2824,8 +2619,6 @@ private fun AccountCard(
     }
 }
 
-private const val MAX_ANTI_SPAM_ANSWER_LENGTH = 64
-
 @Composable
 private fun AccountStationIdentity(
     station: Station,
@@ -2833,29 +2626,16 @@ private fun AccountStationIdentity(
     isSelectedStation: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(12.dp)
-                .clip(CircleShape)
-                .background(palette.accent)
-                .semantics { contentDescription = "${station.name} station marker" },
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Image(
+            painter = painterResource(stationSelectorLogoResource(station.id)),
+            contentDescription = "${station.name} logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)),
         )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                station.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.testTag("account_station_name_${station.id.value}"),
-            )
-            if (isSelectedStation) {
-                Text(
-                    "Selected station",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(station.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (isSelectedStation) Text("Current station", style = MaterialTheme.typography.labelSmall, color = palette.themedAccent())
         }
     }
 }
@@ -2863,27 +2643,19 @@ private fun AccountStationIdentity(
 @Composable
 private fun AccountStatusBadge(stationName: String, stationId: StationId, status: AuthStatus) {
     val (label, color) = when (status) {
-        AuthStatus.SignedIn -> "Signed in" to MaterialTheme.colorScheme.primary
-        AuthStatus.LoadingChallenge -> "Loading" to MaterialTheme.colorScheme.secondary
-        AuthStatus.SigningIn -> "Signing in" to MaterialTheme.colorScheme.secondary
-        AuthStatus.Expired -> "Expired" to MaterialTheme.colorScheme.error
-        AuthStatus.Error -> "Attention" to MaterialTheme.colorScheme.error
-        AuthStatus.SignedOut, AuthStatus.Unavailable -> "Signed out" to MaterialTheme.colorScheme.onSurfaceVariant
+        AuthStatus.SignedIn -> "Signed in" to requestAvailableGreen()
+        AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> "Loading" to MaterialTheme.colorScheme.primary
+        AuthStatus.Expired -> "Session expired" to MaterialTheme.colorScheme.error
+        AuthStatus.Error -> "Needs attention" to MaterialTheme.colorScheme.error
+        AuthStatus.SignedOut -> "Signed out" to MaterialTheme.colorScheme.onSurfaceVariant
+        AuthStatus.Unavailable -> "Not connected" to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.14f),
-        contentColor = color,
-        modifier = Modifier
-            .testTag("account_status_${stationId.value}")
-            .semantics { contentDescription = "$stationName account status: $label" },
+        color = color.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.testTag("account_status_${stationId.value}").clearAndSetSemantics { contentDescription = "$stationName: $label" },
     ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Text(label, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = color, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -2908,97 +2680,57 @@ private fun SongRequestSection(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.selectedStation?.capabilities?.supportsRequests != true) {
-                Text("Song requests have not been verified for this station.")
+                Footnote("Song requests have not been verified for this station.")
                 return@Column
             }
-            val busy = requests?.status == SongRequestLoadStatus.Loading ||
-                requests?.status == SongRequestLoadStatus.Submitting
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(100) },
-                    label = { Text("Search the library") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { if (!busy) onSearch(query, field) }),
-                    modifier = Modifier.weight(1f).testTag("library_search_query"),
-                )
-                FilledIconButton(
-                    onClick = { onSearch(query, field) },
-                    enabled = !busy,
-                    modifier = Modifier.padding(top = 8.dp).size(52.dp).testTag("library_search_submit"),
-                ) { Icon(Icons.Default.Search, contentDescription = "Search") }
-            }
+            val busy = requests?.status == SongRequestLoadStatus.Loading || requests?.status == SongRequestLoadStatus.Submitting
+            OutlinedTextField(
+                query,
+                { query = it },
+                label = { Text("Search the station library") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("request_search_query"),
+                trailingIcon = {
+                    IconButton(onClick = { onSearch(query, field) }, enabled = !busy && query.isNotBlank()) {
+                        Icon(Icons.Default.Search, contentDescription = "Search station library")
+                    }
+                },
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RequestSearchField.entries.forEach { option ->
                     FilterChip(
                         selected = field == option,
                         onClick = { field = option },
                         label = { Text(option.name) },
-                        modifier = Modifier.testTag("library_search_field_${option.name.lowercase()}"),
+                        modifier = Modifier.testTag("request_search_field_${option.name}"),
                     )
                 }
             }
-            Text("Or let the station pick", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onSuggest(RequestSuggestionMode.Random) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).testTag("suggest_random_track"),
-                ) { Text("Random track") }
-                OutlinedButton(
-                    onClick = { onSuggest(RequestSuggestionMode.LeastPlayed) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).testTag("suggest_least_played_track"),
-                ) { Text("Least played") }
-            }
-            Footnote("Nothing is sent until you review and confirm one track.")
-
-            if (busy) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                    Text(if (requests?.status == SongRequestLoadStatus.Submitting) "Sending one request…" else "Loading station library…")
+                Button(onClick = { onSearch(query, field) }, enabled = !busy && query.isNotBlank(), modifier = Modifier.testTag("request_search")) {
+                    Text("Search")
+                }
+                OutlinedButton(onClick = { onSuggest(RequestSuggestionMode.Random) }, enabled = !busy, modifier = Modifier.testTag("request_random")) {
+                    Text("Random")
+                }
+                OutlinedButton(onClick = { onSuggest(RequestSuggestionMode.LeastPlayed) }, enabled = !busy, modifier = Modifier.testTag("request_least_played")) {
+                    Text("Least played")
                 }
             }
+            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
             requests?.errorMessage?.let { error ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(error, color = MaterialTheme.colorScheme.error)
-                    TextButton(
-                        onClick = onCancelRequest,
-                        modifier = Modifier.testTag("dismiss_song_request_result"),
-                    ) { Text("Dismiss") }
-                }
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = onCancelRequest, modifier = Modifier.testTag("dismiss_song_request_result")) { Text("Dismiss") }
             }
             requests?.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
             requests?.searchResults?.takeIf { it.isNotEmpty() }?.let { results ->
                 Text("Search results", style = MaterialTheme.typography.titleSmall)
                 results.forEach { result ->
-                    Surface(
-                        onClick = { onOpenAlbum(result.target) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        tonalElevation = 2.dp,
-                    ) {
-                        Row(
-                            Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(result.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                listOfNotNull(result.subtitle, result.year).takeIf { it.isNotEmpty() }?.let { details ->
-                                    Text(
-                                        details.joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Icon(
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    TextButton(onClick = { onOpenAlbum(result.target) }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(result.title, style = MaterialTheme.typography.bodyLarge)
+                            result.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
@@ -3056,10 +2788,9 @@ private fun RequestResultDialog(
         title = { Text("Request status") },
         text = { Text(message) },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("dismiss_song_request_result_dialog"),
-            ) { Text("Dismiss") }
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("dismiss_song_request_result_dialog")) {
+                Text("Dismiss")
+            }
         },
     )
 }
