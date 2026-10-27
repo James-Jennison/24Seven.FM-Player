@@ -322,6 +322,8 @@ class FavoriteTracksRestorationTest {
     }
 
     private fun assertResetState() {
+        composeRule.onNodeWithTag("favorite_tracks_list")
+            .performScrollToNode(hasTestTag("favorites_view_all"))
         composeRule.onNodeWithTag("favorites_view_all")
             .performScrollTo().assertIsSelected()
         assertSort("Favorites order")
