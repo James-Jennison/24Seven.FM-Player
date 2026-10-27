@@ -23,7 +23,7 @@ import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
-import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesState
+import com.codeframe78.twentyfourseven/player.domain.RankedFavoritesState
 import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.domain.StationCapabilities
@@ -182,9 +182,6 @@ class FavoriteTracksRestorationTest {
     private fun replaceFilter(value: String) {
         composeRule.onNodeWithText("Filter favorites")
             .performScrollTo().performTextReplacement(value)
-        composeRule.runOnIdle {
-            composeRule.activityRule // Not used: this suite uses saved-state restoration, not ActivityScenario.
-        }
     }
 
     private fun assertFilter(value: String) {
