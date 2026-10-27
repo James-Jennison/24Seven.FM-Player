@@ -343,11 +343,30 @@ private fun RadioAppContent(
     trackActions: TrackActions,
 ) {
     var showTerms by rememberSaveable { mutableStateOf(false) }
+    var favoritesFilter by rememberSaveable(state.selectedStation?.id?.value, state.destination) {
+        mutableStateOf("")
+    }
+    var favoritesSortName by rememberSaveable(state.selectedStation?.id?.value, state.destination) {
+        mutableStateOf(FavoriteTrackSortOrder.Position.name)
+    }
+    var favoritesShowRanking by rememberSaveable(state.selectedStation?.id?.value, state.destination) {
+        mutableStateOf(false)
+    }
+    val favoritesPresentation = FavoritesPresentation(
+        filter = favoritesFilter,
+        sortOrder = FavoriteTrackSortOrder.valueOf(favoritesSortName),
+        showRanking = favoritesShowRanking,
+    )
+    val onFavoritesPresentationChange: (FavoritesPresentation) -> Unit = { presentation ->
+        favoritesFilter = presentation.filter
+        favoritesSortName = presentation.sortOrder.name
+        favoritesShowRanking = presentation.showRanking
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (usesNavigationRail(maxWidth, maxHeight)) {
-            TabletShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+            TabletShell(state, favoritesPresentation, onFavoritesPresentationChange, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions) { showTerms = true }
         } else {
-            PhoneShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+            PhoneShell(state, favoritesPresentation, onFavoritesPresentationChange, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions) { showTerms = true }
         }
     }
     if (showTerms) {
@@ -368,6 +387,8 @@ private fun RadioAppContent(
 @Composable
 private fun PhoneShell(
     state: MainUiState,
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
     onSelectStation: (StationId) -> Unit,
     onSelectDestination: (MainDestination) -> Unit,
     onPlay: () -> Unit,
@@ -448,7 +469,7 @@ private fun PhoneShell(
             }
         },
     ) { padding ->
-        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions)
+        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions, favoritesPresentation = favoritesPresentation, onFavoritesPresentationChange = onFavoritesPresentationChange)
     }
     if (state.destination != MainDestination.Favorites && state.album == null) {
         RequestResultDialog(state, onCancelRequest)
@@ -479,6 +500,8 @@ private fun isCoverDisplayWindow(maxWidth: androidx.compose.ui.unit.Dp, maxHeigh
 @Composable
 private fun TabletShell(
     state: MainUiState,
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
     onSelectStation: (StationId) -> Unit,
     onSelectDestination: (MainDestination) -> Unit,
     onPlay: () -> Unit,
@@ -552,7 +575,7 @@ private fun TabletShell(
                 }
             },
         ) { padding ->
-            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions)
+            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions, favoritesPresentation = favoritesPresentation, onFavoritesPresentationChange = onFavoritesPresentationChange)
         }
         if (state.destination != MainDestination.Favorites && state.album == null) {
             RequestResultDialog(state, onCancelRequest)
@@ -648,6 +671,8 @@ private fun DestinationContent(
     onReviewTerms: () -> Unit,
     isCoverDisplay: Boolean = false,
     trackActions: TrackActions = TrackActions(),
+    favoritesPresentation: FavoritesPresentation,
+    onFavoritesPresentationChange: (FavoritesPresentation) -> Unit,
 ) {
     when (state.destination) {
         MainDestination.Player -> AdaptivePlayerScreen(
@@ -664,6 +689,8 @@ private fun DestinationContent(
         MainDestination.Favorites -> FavoriteTracksScreen(
             state = state,
             padding = padding,
+            presentation = favoritesPresentation,
+            onPresentationChange = onFavoritesPresentationChange,
             onRefresh = onRefreshFavorites,
             onPrepareRequest = onPrepareFavoriteRequest,
             onCancelRequest = onCancelRequest,

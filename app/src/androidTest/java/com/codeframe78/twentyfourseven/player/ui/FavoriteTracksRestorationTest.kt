@@ -3,6 +3,9 @@ package com.codeframe78.twentyfourseven.player.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,6 +20,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.codeframe78.twentyfourseven.player.domain.AuthState
 import com.codeframe78.twentyfourseven.player.domain.AuthStatus
@@ -130,6 +135,100 @@ class FavoriteTracksRestorationTest {
         assertRowOrder(2, 1)
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun restoresSortAcrossAdaptiveLayoutChange() {
+        val state = mutableStateOf(fixtureState(station))
+        val size = mutableStateOf(DpSize(400.dp, 900.dp))
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size.value)) {
+                MaterialTheme {
+                    RadioApp(
+                        state = state.value,
+                        onSelectStation = {},
+                        onSelectDestination = {},
+                        onPlay = {},
+                        onPause = {},
+                        onStop = {},
+                        onRefreshQueue = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("phone_navigation_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertDoesNotExist()
+        assertResetState()
+        selectTrackNameSort()
+        assertSort("Track Name")
+        assertRowOrder(2, 3, 1)
+        replaceFilter("target")
+        assertFilter("target")
+        assertCount("2 of 3 tracks")
+        assertRowOrder(2, 1)
+
+        composeRule.runOnIdle { size.value = DpSize(900.dp, 600.dp) }
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("phone_navigation_bar").assertDoesNotExist()
+        assertSort("Track Name")
+        assertFilter("target")
+        assertCount("2 of 3 tracks")
+        assertRowOrder(2, 1)
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertIsDisplayed()
+        assertSort("Track Name")
+        assertFilter("target")
+        assertRowOrder(2, 1)
+        selectView("favorites_view_ranking")
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+
+        composeRule.runOnIdle { size.value = DpSize(400.dp, 900.dp) }
+        composeRule.onNodeWithTag("phone_navigation_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertDoesNotExist()
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+        restoration.emulateSavedInstanceStateRestore()
+        assertRankingSelected()
+        assertRowOrder(1, 2)
+        selectView("favorites_view_all")
+        assertSort("Track Name")
+        assertFilter("target")
+        assertCount("2 of 3 tracks")
+        assertRowOrder(2, 1)
+
+        composeRule.onNodeWithTag("favorite_track_sort").performScrollTo().performClick()
+        composeRule.onNodeWithText("Favorites order").performClick()
+        assertSort("Favorites order")
+        assertRowOrder(1, 2)
+        composeRule.runOnIdle { size.value = DpSize(900.dp, 600.dp) }
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        assertSort("Favorites order")
+        assertFilter("target")
+        assertRowOrder(1, 2)
+
+        selectTrackNameSort()
+        selectView("favorites_view_ranking")
+        val secondStation = station.copy(id = StationId("1980s"))
+        composeRule.runOnIdle { state.value = fixtureState(secondStation) }
+        assertResetState()
+        composeRule.runOnIdle { state.value = fixtureState(station) }
+        assertResetState()
+
+        selectTrackNameSort()
+        replaceFilter("target")
+        selectView("favorites_view_ranking")
+        composeRule.runOnIdle { state.value = state.value.copy(destination = MainDestination.Queue) }
+        composeRule.onNodeWithTag("favorite_tracks_list").assertDoesNotExist()
+        composeRule.runOnIdle { state.value = state.value.copy(destination = MainDestination.Favorites) }
+        assertResetState()
+        restoration.emulateSavedInstanceStateRestore()
+        assertResetState()
+    }
+
     private fun fixtureState(selected: Station) = MainUiState(
         stations = listOf(selected),
         selectedStation = selected,
@@ -177,6 +276,22 @@ class FavoriteTracksRestorationTest {
     private fun assertSort(label: String) {
         composeRule.onNodeWithTag("favorite_track_sort").performScrollTo()
         composeRule.onNodeWithText("Sort: $label").assertIsDisplayed()
+        composeRule.onNodeWithTag("favorite_track_sort").performClick()
+        FavoriteTrackSortOrder.entries.forEach { option ->
+            val item = composeRule.onNodeWithText(option.label)
+            val checkmark = composeRule.onNodeWithTag(
+                "favorite_sort_check_${option.name}",
+                useUnmergedTree = true,
+            )
+            if (option.label == label) {
+                item.assertIsSelected()
+                checkmark.assertIsDisplayed()
+            } else {
+                item.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                checkmark.assertDoesNotExist()
+            }
+        }
+        composeRule.onNodeWithText(label).performClick()
     }
 
     private fun replaceFilter(value: String) {

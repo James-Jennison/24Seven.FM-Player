@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Immutable
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.layout.Arrangement
@@ -53,11 +54,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,10 +71,19 @@ import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.SongRequestLoadStatus
 
+@Immutable
+internal data class FavoritesPresentation(
+    val filter: String = "",
+    val sortOrder: FavoriteTrackSortOrder = FavoriteTrackSortOrder.Position,
+    val showRanking: Boolean = false,
+)
+
 @Composable
 internal fun FavoriteTracksScreen(
     state: MainUiState,
     padding: PaddingValues,
+    presentation: FavoritesPresentation,
+    onPresentationChange: (FavoritesPresentation) -> Unit,
     onRefresh: () -> Unit,
     onPrepareRequest: (FavoriteTrack) -> Unit,
     onCancelRequest: () -> Unit,
@@ -80,10 +91,10 @@ internal fun FavoriteTracksScreen(
 ) {
     val favorites = state.favorites
     val signedIn = state.auth?.status == AuthStatus.SignedIn
-    var filter by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var sortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(FavoriteTrackSortOrder.Position) }
+    val filter = presentation.filter
+    val sortOrder = presentation.sortOrder
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var showRanking by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    val showRanking = presentation.showRanking
     val canRank = signedIn && state.selectedStation?.capabilities?.supportsFavoriteManagement == true
     val allTracks = favorites?.tracks.orEmpty()
     val visibleTracks = remember(allTracks, filter, sortOrder) {
@@ -173,13 +184,13 @@ internal fun FavoriteTracksScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
                                     selected = !showRanking,
-                                    onClick = { showRanking = false },
+                                    onClick = { onPresentationChange(presentation.copy(showRanking = false)) },
                                     label = { Text("All tracks") },
                                     modifier = Modifier.testTag("favorites_view_all"),
                                 )
                                 FilterChip(
                                     selected = showRanking,
-                                    onClick = { showRanking = true },
+                                    onClick = { onPresentationChange(presentation.copy(showRanking = true)) },
                                     label = { Text("My ranking") },
                                     modifier = Modifier.testTag("favorites_view_ranking"),
                                 )
@@ -193,12 +204,12 @@ internal fun FavoriteTracksScreen(
                     item {
                         OutlinedTextField(
                             value = filter,
-                            onValueChange = { filter = it.take(100) },
+                            onValueChange = { onPresentationChange(presentation.copy(filter = it.take(100))) },
                             label = { Text("Filter favorites") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (filter.isNotEmpty()) {
-                                    IconButton(onClick = { filter = "" }) {
+                                    IconButton(onClick = { onPresentationChange(presentation.copy(filter = "")) }) {
                                         Icon(Icons.Default.Close, contentDescription = "Clear filter")
                                     }
                                 }
@@ -231,8 +242,22 @@ internal fun FavoriteTracksScreen(
                                     FavoriteTrackSortOrder.entries.forEach { option ->
                                         DropdownMenuItem(
                                             text = { Text(option.label) },
+                                            trailingIcon = if (option == sortOrder) {
+                                                {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.testTag("favorite_sort_check_${option.name}"),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier.semantics {
+                                                if (option == sortOrder) selected = true
+                                            },
                                             onClick = {
-                                                sortOrder = option
+                                                onPresentationChange(presentation.copy(sortOrder = option))
                                                 sortMenuOpen = false
                                             },
                                         )
