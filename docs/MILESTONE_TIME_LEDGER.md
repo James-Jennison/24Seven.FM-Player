@@ -1073,8 +1073,11 @@ Status: In progress; no increment, preview, installation or Owner acceptance cla
   preview; one real conversational Owner revision and revalidation; source/digest-verified APK; authorized emulator
   installation, launch/audio/restart checks; applicable Broker/R6 review; final explicit Owner acceptance.
 - Minimum PD capability work is under mandatory CRITICAL review because it adds a native execution client and
-  plan-bound result endpoint. Original cycle `review-cycle-1f779720c412`; corrected verification-parser candidate
-  `change-8a9f1a16833b`. Pending review is not clearance. No optional council was invoked.
+  plan-bound result endpoint. Original cycle `review-cycle-1f779720c412`; current mandatory remediation candidate
+  `change-de9aeed2ed9d` / `review-cycle-6e0a22f9668d`. An intermediate parser-only snapshot was superseded without
+  review dispatch or activation. Seventeen focused tests pass after the accepted source-binding, integration-provenance,
+  native-dispatch race, failure-recording and named-test corrections. Pending review is not clearance. No optional
+  council was invoked.
 - Existing authoritative execution/evidence record: Product Director project `p2601a00bb49b4a37` and the PD task
   record's `android_delivery_20261026` section. Baseline inspection and capability coding are manual Codex assistance;
   actual PD app implementation has not yet been demonstrated.
