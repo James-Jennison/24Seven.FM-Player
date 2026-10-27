@@ -81,7 +81,7 @@ internal fun FavoriteTracksScreen(
     val favorites = state.favorites
     val signedIn = state.auth?.status == AuthStatus.SignedIn
     var filter by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var sortOrder by remember(state.selectedStation?.id) { mutableStateOf(FavoriteTrackSortOrder.Position) }
+    var sortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(FavoriteTrackSortOrder.Position) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var showRanking by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
     val canRank = signedIn && state.selectedStation?.capabilities?.supportsFavoriteManagement == true
