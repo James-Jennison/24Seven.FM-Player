@@ -1048,3 +1048,39 @@ Cumulative counted project time through Milestone [NUMBER]: [HOURS]
 
 If an actual value remains unsupported, use `Unknown` and explain why; never replace missing evidence with `0.00`.
 Do not call a duration precise unless interval timestamps or an equivalent time-tracking record support that claim.
+
+
+## Product Director Android evaluation — October 26, 2026
+
+Status: In progress; no increment, preview, installation or Owner acceptance claimed.
+
+- Writer: Codex, under the Owner's current-chat Android Product Director mission and explicit approval of the bounded
+  Favorites sort-restoration increment. Exact primary model/reasoning and execution-start timestamp are unknown in
+  this record; no forecast or deadline was supplied, so original forecast and expected completion remain Unknown.
+- Owner clarified that the Player is official. The former unofficial-branding instruction is obsolete. Preserve the
+  current approved identity, functionality, release history and Play configuration. No publication is authorized.
+- Release reference: 1.0.2 / code 21, documented source `ea69c9dff41f7005c064da367762db108016d773`; recorded signed AAB
+  SHA-256 `07702861a1374422aa799f2547f4c978e044ca42627a423e6e9956f9aba756c0`. The Owner's current screenshot shows
+  Production review and Managed Publishing on; it does not prove publication of that candidate.
+- Development baseline: fresh official GitHub main `66b1357311d1d0793c378eda6a5e801a8b61ed2e`, including the later
+  official-identity, station-logo, emoticon and station-feed changes. The unrelated older tablet checkout is preserved.
+- Frozen product correction: restore Favorites sort choice after Android Activity/saved-state recreation; keep filter,
+  ranking and station-change behavior. No new app feature or station-side change is authorized.
+- Manual baseline preflight on the existing GTHost SDK/JDK: `:app:compileDebugKotlin` passed (57 seconds);
+  `:app:testDebugUnitTest` passed (368 tests, zero failures/errors/skips; command 32 seconds). These command durations
+  are not additive project/human time. No SDK or signing configuration was changed.
+- Delivery gates: real PD client dispatch and bounded integration; native automated verification; running Android
+  preview; one real conversational Owner revision and revalidation; source/digest-verified APK; authorized emulator
+  installation, launch/audio/restart checks; applicable Broker/R6 review; final explicit Owner acceptance.
+- Minimum PD capability work is under mandatory CRITICAL review because it adds a native execution client and
+  plan-bound result endpoint. Original cycle `review-cycle-1f779720c412`; corrected verification-parser candidate
+  `change-8a9f1a16833b`. Pending review is not clearance. No optional council was invoked.
+- Existing authoritative execution/evidence record: Product Director project `p2601a00bb49b4a37` and the PD task
+  record's `android_delivery_20261026` section. Baseline inspection and capability coding are manual Codex assistance;
+  actual PD app implementation has not yet been demonstrated.
+- Observed Owner interventions: official-branding clarification and current Play screenshot (legitimate product/source
+  evidence); intervention time Unknown. No accepted outcome or cash spending total is claimed.
+- Project totals, active/wait/Owner intervals, forecast variance and acceptance/release times remain Unknown until
+  supported. Review-job time overlaps other work and is not counted twice.
+
+Checkpoint recorded: October 26, 2026 at 09:25:30 PM PDT (UTC-0700).
