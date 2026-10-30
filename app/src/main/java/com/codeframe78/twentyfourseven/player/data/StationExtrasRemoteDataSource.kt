@@ -155,7 +155,9 @@ internal class StationExtrasRemoteDataSource(
                 throw IOException("Profile form posts elsewhere")
             }
             val fields = catalogParser.profileFormFields(form, edited)
-            membersOnly(stationId) { pages.postForm(stationId, form.actionPath, fields, PROFILE_EDIT_LIMIT) }
+            membersOnly(stationId) {
+                pages.postForm(stationId, form.actionPath, fields, PROFILE_EDIT_LIMIT, referer = PROFILE_EDIT_PATH)
+            }
             profileEditForm(stationId)
         }
 
