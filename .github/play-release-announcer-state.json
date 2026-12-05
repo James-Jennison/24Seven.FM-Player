@@ -48,6 +48,14 @@
       "versionCodes": [
         "21"
       ]
+    },
+    "production:1.0.3 (23):23": {
+      "announcedAt": "2026-12-05T00:58:18.726Z",
+      "track": "production",
+      "releaseName": "1.0.3 (23)",
+      "versionCodes": [
+        "23"
+      ]
     }
   }
 }
