@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flowOf
 class UnavailableSongRequestRepository : SongRequestRepository {
     override fun observeRequests(stationId: StationId): Flow<SongRequestState> = flowOf(SongRequestState(stationId))
     override suspend fun search(stationId: StationId, query: String, field: RequestSearchField) = Unit
+    override suspend fun loadMoreResults(stationId: StationId) = Unit
     override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode) = Unit
     override suspend fun openSearchResult(stationId: StationId, target: RequestSearchTarget) = Unit
     override suspend fun prepareRequest(stationId: StationId, songId: String, accountDisplayName: String) = Unit

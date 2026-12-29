@@ -118,6 +118,8 @@ import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StreamFormat
 import com.codeframe78.twentyfourseven.player.playback.setUpCastRouteButton
 import com.codeframe78.twentyfourseven.player.ui.theme.StationPalette
+import com.codeframe78.twentyfourseven.player.ui.theme.playerGlowAlpha
+import com.codeframe78.twentyfourseven.player.ui.theme.selectedCardDetailColor
 import com.codeframe78.twentyfourseven.player.ui.theme.stationPalette
 
 private val ExpandedPlayerBreakpoint = 840.dp
@@ -168,7 +170,7 @@ internal fun AdaptivePlayerScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        palette.glow.copy(alpha = 0.62f),
+                        palette.glow.copy(alpha = playerGlowAlpha(isSystemInDarkTheme())),
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background,
                     ),
@@ -561,7 +563,7 @@ private fun ExpandedLandscapeStationSelector(
                                     station.description,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selected) {
-                                        Color.White.copy(alpha = 0.88f)
+                                        selectedCardDetailColor
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
@@ -1142,7 +1144,7 @@ private fun SleepTimerControl(state: MainUiState, actions: SleepTimerActions) {
 }
 
 @Composable
-private fun SleepTimerDialog(
+internal fun SleepTimerDialog(
     isAdjusting: Boolean,
     onSet: (Long) -> Unit,
     onCancel: (() -> Unit)? = null,
@@ -1155,7 +1157,8 @@ private fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isAdjusting) "Adjust sleep timer" else "Set sleep timer") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // A short window or large text must still reach the custom-minutes field.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Playback stops when the countdown ends, even if the app is in the background.")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SleepTimerPresetsMinutes) { minutes ->
@@ -1287,14 +1290,15 @@ private fun StationSelector(
                 ) {
                     Text(
                         station.shortName,
-                        color = palette.themedAccent(),
+                        // The selected card is the station's dark colour in both themes.
+                        color = if (selected) palette.accent else palette.themedAccent(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
                     Text(
                         station.description,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selected) selectedCardDetailColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1314,10 +1318,12 @@ internal fun PersistentMiniPlayer(
     onPlay: () -> Unit,
     onPause: () -> Unit,
 ) {
-    val palette = stationPalette(state.selectedStation?.id)
+    // The mini player is about the audio, so a mention's chat for another station does not change it.
+    val station = state.otherSelectedStation ?: state.selectedStation
+    val palette = stationPalette(station?.id)
     val artworkUrl = preferredPlayerArtworkUrl(
         nowPlayingArtworkUrl = state.nowPlaying.artworkUrl,
-        station = state.selectedStation,
+        station = station,
     )
     val hasAlbumArtwork = !state.nowPlaying.artworkUrl.isNullOrBlank()
     val tint = palette.glow.copy(alpha = if (isSystemInDarkTheme()) 0.55f else 0.14f)
@@ -1343,13 +1349,13 @@ internal fun PersistentMiniPlayer(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    state.nowPlaying.displayTitle ?: stationTagline(state.selectedStation),
+                    state.nowPlaying.displayTitle ?: stationTagline(station),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    state.selectedStation?.shortName.orEmpty(),
+                    station?.shortName.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.themedAccent(),
                     maxLines = 1,
@@ -1358,7 +1364,7 @@ internal fun PersistentMiniPlayer(
             }
             FilledIconButton(
                 onClick = if (state.playback.status.isActive) onPause else onPlay,
-                enabled = state.selectedStation?.streams?.isNotEmpty() == true,
+                enabled = station?.streams?.isNotEmpty() == true,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = palette.themedAccent(),
                     contentColor = palette.onAccent(),

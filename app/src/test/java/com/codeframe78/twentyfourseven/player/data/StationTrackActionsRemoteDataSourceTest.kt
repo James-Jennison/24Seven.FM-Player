@@ -12,8 +12,14 @@ class StationTrackActionsRemoteDataSourceTest {
 
     @Test
     fun `adds the track the Studio page names for the signed-in listener`() = runTest {
+        var added = false
         val pages = FakeStationPages { _, path, _ ->
-            if (path == "/studio.php") studioPage(favoriteControl = signedInFavoriteControl(songId = "48213")) else "OK"
+            if (path == "/studio.php") {
+                studioPage(favoriteControl = signedInFavoriteControl("48213", if (added) "" else "favorite-inactive"))
+            } else {
+                added = true
+                "OK"
+            }
         }
 
         val outcome = StationTrackActionsRemoteDataSource(pages)
@@ -21,9 +27,38 @@ class StationTrackActionsRemoteDataSourceTest {
 
         assertEquals(AddFavoriteOutcome.Added, outcome)
         assertEquals(
-            listOf("GET /studio.php", "GET /modules.php?name=Favorites&op=add&songid=48213"),
+            listOf("GET /studio.php", "GET /modules.php?name=Favorites&op=add&songid=48213", "GET /studio.php"),
             pages.requests,
         )
+    }
+
+    @Test
+    fun `an add the station does not show afterwards is not reported as added`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/studio.php") studioPage(favoriteControl = signedInFavoriteControl(songId = "48213")) else "OK"
+        }
+
+        val outcome = StationTrackActionsRemoteDataSource(pages).addCurrentTrackToFavorites(station, "The Story")
+
+        assertEquals(AddFavoriteOutcome.NotConfirmed, outcome)
+    }
+
+    @Test
+    fun `an add cannot be confirmed by a same-titled track that has since started`() = runTest {
+        var added = false
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/studio.php") {
+                val control = if (added) signedInFavoriteControl("7", "") else signedInFavoriteControl("48213")
+                studioPage(favoriteControl = control)
+            } else {
+                added = true
+                "OK"
+            }
+        }
+
+        val outcome = StationTrackActionsRemoteDataSource(pages).addCurrentTrackToFavorites(station, "The Story")
+
+        assertEquals(AddFavoriteOutcome.NotConfirmed, outcome)
     }
 
     @Test

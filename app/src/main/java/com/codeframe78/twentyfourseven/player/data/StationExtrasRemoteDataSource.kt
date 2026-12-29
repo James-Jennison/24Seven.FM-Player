@@ -2,9 +2,9 @@ package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.CalendarDay
 import com.codeframe78.twentyfourseven.player.domain.EditableProfile
-import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
+import com.codeframe78.twentyfourseven.player.domain.OnlineMember
 import com.codeframe78.twentyfourseven.player.domain.PLAYED_HISTORY_BLOCK_HOURS
 import com.codeframe78.twentyfourseven.player.domain.PlayedHistoryEntry
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
@@ -12,7 +12,9 @@ import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedBatch
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -24,7 +26,7 @@ internal interface ExtrasRemoteDataSource {
     suspend fun profile(stationId: StationId, username: String): MemberProfile?
 
     /** The public favorites list of the member with this number. Needs the listener's own station session. */
-    suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack>
+    suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int = 1): FavoriteTracksPage
     suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry>
     suspend fun news(stationId: StationId): List<StationNewsStory>
     suspend fun recentlyAdded(stationId: StationId): List<RecentlyAddedBatch>
@@ -54,6 +56,7 @@ internal class StationExtrasRemoteDataSource(
     private val favoritesParser: FavoriteTracksPageParser = FavoriteTracksPageParser(),
     private val catalogParser: StationCatalogParser = StationCatalogParser(),
     private val communityParser: StationCommunityParser = StationCommunityParser(),
+    private val sessionEvidence: AuthLoginResultParser = AuthLoginResultParser(),
 ) : ExtrasRemoteDataSource {
     override suspend fun profile(stationId: StationId, username: String): MemberProfile? =
         withContext(Dispatchers.IO) {
@@ -70,9 +73,10 @@ internal class StationExtrasRemoteDataSource(
                 ?.takeIf { it.username.equals(name, ignoreCase = true) }
         }
 
-    override suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack> =
+    override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int): FavoriteTracksPage =
         withContext(Dispatchers.IO) {
             require(memberNumber.matches(MEMBER_NUMBER))
+            require(page >= 1)
             // The stations show a favorites list to signed-in members only.
             if (!pages.hasSession(stationId)) throw FavoritesAuthenticationRequiredException()
             val origin = pages.origin(stationId)
@@ -87,9 +91,13 @@ internal class StationExtrasRemoteDataSource(
             if (favoritesParser.listMemberNumber(listUrl) != memberNumber) {
                 throw IOException("Favorites list belongs to a different member")
             }
-            val list = URI(listUrl)
+            val list = URI(listPageUrl(listUrl, page, requestableOnly = false))
             val response = pages.get(stationId, "${list.rawPath}?${list.rawQuery}", FAVORITES_LIST_LIMIT)
-            favoritesParser.parseTracks(response.body, origin)
+            if (favoritesParser.showsSignedOutVisitor(response.body, origin)) {
+                pages.expireSession(stationId)
+                throw FavoritesAuthenticationRequiredException()
+            }
+            favoritesParser.parseTracksPage(response.body, origin)
         }
 
     override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry> =
@@ -119,7 +127,47 @@ internal class StationExtrasRemoteDataSource(
         }
 
     override suspend fun onlineNow(stationId: StationId): OnlineBlock = withContext(Dispatchers.IO) {
-        communityParser.parseOnlineBlock(pages.get(stationId, HOME_PATH, HOME_LIMIT).body, pages.origin(stationId))
+        val block = communityParser.parseOnlineBlock(
+            pages.get(stationId, HOME_PATH, HOME_LIMIT).body,
+            pages.origin(stationId),
+        )
+        var lookups = 0
+        var unanswered = 0
+        block.copy(
+            members = block.members.map { member ->
+                if (!member.isNameTruncated || member.memberNumber == null || unanswered >= MAX_UNANSWERED_LOOKUPS ||
+                    lookups++ >= MAX_NAME_LOOKUPS
+                ) {
+                    member
+                } else {
+                    // A caller that has gone away asks the station for nothing more.
+                    ensureActive()
+                    try {
+                        withFullName(stationId, member)
+                    } catch (failure: IOException) {
+                        // A card the station refuses is that member's alone. A station that is not answering would
+                        // hold the member list for a timeout per name.
+                        if (failure !is StationHttpException || failure.status >= 500) unanswered++
+                        member
+                    }
+                }
+            },
+        )
+    }
+
+    /** The member with the full name their public profile card gives, or as they were when the card does not give it. */
+    private fun withFullName(stationId: StationId, member: OnlineMember): OnlineMember {
+        val card = try {
+            val response = pages.get(stationId, PROFILE_BY_NUMBER_PATH + member.memberNumber, PROFILE_LIMIT)
+            parser.parseProfile(response.body, pages.origin(stationId))
+        } catch (_: JSONException) {
+            null
+        } ?: return member
+        val shortened = member.username.removeSuffix(TRUNCATION_MARK)
+        if (card.memberNumber != member.memberNumber || !card.username.startsWith(shortened, ignoreCase = true)) {
+            return member
+        }
+        return member.copy(username = card.username, isNameTruncated = false)
     }
 
     override suspend fun members(stationId: StationId, query: String, sort: MemberListSort, start: Int): MembersPage =
@@ -137,8 +185,8 @@ internal class StationExtrasRemoteDataSource(
     override suspend fun profileEditForm(stationId: StationId): ProfileEditForm = withContext(Dispatchers.IO) {
         if (!pages.hasSession(stationId)) throw FavoritesAuthenticationRequiredException()
         val origin = pages.origin(stationId)
-        val page = pages.get(stationId, PROFILE_EDIT_PATH, PROFILE_EDIT_LIMIT)
-        catalogParser.parseProfileEditForm(page.body, origin) ?: throw signedOutOrUnavailable(page.body, origin, stationId)
+        val page = membersOnly(stationId) { pages.get(stationId, PROFILE_EDIT_PATH, PROFILE_EDIT_LIMIT) }
+        catalogParser.parseProfileEditForm(page.body, origin, page.declaredCharset) ?: throw signedOutOrUnavailable(page.body, origin, stationId)
     }
 
     override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile): ProfileEditForm =
@@ -149,9 +197,29 @@ internal class StationExtrasRemoteDataSource(
             if (action.path != "/modules.php" || queryValue(action.rawQuery, "name") != "Your_Account") {
                 throw IOException("Profile form posts elsewhere")
             }
-            pages.postForm(stationId, form.actionPath, catalogParser.profileFormFields(form, edited), PROFILE_EDIT_LIMIT)
+            val fields = catalogParser.profileFormFields(form, edited)
+            membersOnly(stationId) {
+                pages.postForm(
+                    stationId,
+                    form.actionPath,
+                    fields,
+                    PROFILE_EDIT_LIMIT,
+                    charset = form.charset,
+                    referer = PROFILE_EDIT_PATH,
+                )
+            }
             profileEditForm(stationId)
         }
+
+    /** Reports a 403 from a members-only page as an ended session only when the home page confirms it. */
+    private fun <T> membersOnly(stationId: StationId, request: () -> T): T = try {
+        request()
+    } catch (failure: StationHttpException) {
+        if (failure.status == STATION_HTTP_FORBIDDEN && pages.endSessionIfSignedOut(stationId, sessionEvidence)) {
+            throw FavoritesAuthenticationRequiredException()
+        }
+        throw failure
+    }
 
     private fun signedOutOrUnavailable(html: String, origin: String, stationId: StationId): IOException =
         if (favoritesParser.showsSignedOutVisitor(html, origin)) {
@@ -171,6 +239,9 @@ internal class StationExtrasRemoteDataSource(
 
     private companion object {
         const val PROFILE_PATH = "/modules/Your_Profile/hoverCardAJAX.php?username="
+        const val PROFILE_BY_NUMBER_PATH = "/modules/Your_Profile/hoverCardAJAX.php?u="
+        const val MAX_NAME_LOOKUPS = 20
+        const val MAX_UNANSWERED_LOOKUPS = 2
         const val HISTORY_PATH = "/modules/Played_History/HistTableAJAX.php"
         const val NEWS_PATH = "/modules.php?name=News"
         const val MEMBER_FAVORITES_PATH = "/modules.php?name=Favorites&user2view="

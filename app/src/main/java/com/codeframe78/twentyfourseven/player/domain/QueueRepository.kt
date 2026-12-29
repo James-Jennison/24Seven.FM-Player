@@ -36,10 +36,15 @@ data class QueueState(
     val recentlyPlayed: List<HistoryTrack> = emptyList(),
     val errorMessage: String? = null,
     val isStale: Boolean = false,
+    /** Why a refresh the listener asked for has not happened yet. */
+    val notice: String? = null,
 )
 
 interface QueueRepository {
     fun observeQueue(stationId: StationId): Flow<QueueState>
     suspend fun refresh(stationId: StationId)
+
+    /** A refresh the listener asked for: it says so while it has to wait, then reads as soon as it may. */
+    suspend fun refreshWhenAllowed(stationId: StationId) = refresh(stationId)
     suspend fun currentQueue(stationId: StationId): QueueState
 }

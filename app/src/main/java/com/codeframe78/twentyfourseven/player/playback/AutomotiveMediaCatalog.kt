@@ -17,7 +17,7 @@ import com.codeframe78.twentyfourseven.player.domain.StationId
  * URLs supplied by a controller never enter the playback queue.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-internal class AutomotiveMediaCatalog(stations: List<Station>) {
+internal class AutomotiveMediaCatalog(private val stations: List<Station>) {
     private val stationsById = stations.associateBy { it.id }
     private val stationItems = stations.map(::stationItem)
 
@@ -53,12 +53,18 @@ internal class AutomotiveMediaCatalog(stations: List<Station>) {
         return matches.page(page, pageSize)
     }
 
-    fun playbackItems(mediaItems: List<MediaItem>): List<MediaItem>? {
-        val station = mediaItems.singleOrNull()
-            ?.mediaId
-            ?.toStationIdOrNull()
-            ?.let(stationsById::get)
-            ?: return null
+    /**
+     * The streams for one chosen station. A voice request arrives as an item with no ID and only the words spoken,
+     * which pick a station, or leave [selectedStationId] playing when they name none.
+     */
+    fun playbackItems(mediaItems: List<MediaItem>, selectedStationId: StationId? = null): List<MediaItem>? {
+        val requested = mediaItems.singleOrNull() ?: return null
+        val spoken = requested.requestMetadata.searchQuery
+        val station = if (requested.mediaId.isEmpty() && spoken != null) {
+            stationForVoiceQuery(stations, spoken, selectedStationId)
+        } else {
+            requested.mediaId.toStationIdOrNull()?.let(stationsById::get)
+        } ?: return null
         return station.streams
             .sortedBy { it.priority }
             .map { stream ->
@@ -70,11 +76,6 @@ internal class AutomotiveMediaCatalog(stations: List<Station>) {
             }
             .takeIf(List<MediaItem>::isNotEmpty)
     }
-
-    fun stationIdFor(mediaItems: List<MediaItem>): StationId? = mediaItems.singleOrNull()
-        ?.mediaId
-        ?.toStationIdOrNull()
-        ?.takeIf(stationsById::containsKey)
 
     private fun stationItem(station: Station): MediaItem = MediaItem.Builder()
         .setMediaId("$STATION_MEDIA_ID_PREFIX${station.id.value}")
@@ -119,3 +120,28 @@ internal fun <T> List<T>.page(page: Int, pageSize: Int): List<T> {
     val toIndex = (fromIndex + pageSize).coerceAtMost(size.toLong())
     return subList(fromIndex.toInt(), toIndex.toInt())
 }
+
+/**
+ * The station a spoken request means. A station's name wins, then a word from what it plays; a request that names
+ * neither gets the selected station, or the first when nothing is selected.
+ */
+internal fun stationForVoiceQuery(stations: List<Station>, query: String, selectedStationId: StationId?): Station? {
+    val words = query.spokenWords()
+    val joined = words.joinToString("")
+    val named = stations.firstOrNull { station ->
+        val name = station.name.substringBeforeLast('.').spokenWords().joinToString("")
+        name in words || station.shortName.lowercase() in words ||
+            name.length >= MINIMUM_JOINED_NAME_LENGTH && name in joined
+    }
+    val asked = words.filter { it.length >= MINIMUM_DESCRIPTIVE_WORD_LENGTH && it !in VOICE_FILLER_WORDS }
+    return named
+        ?: stations.firstOrNull { station -> station.description.spokenWords().any(asked::contains) }
+        ?: stations.firstOrNull { it.id == selectedStationId }
+        ?: stations.firstOrNull()
+}
+
+private fun String.spokenWords(): List<String> = lowercase().split(Regex("[^a-z0-9]+")).filter(String::isNotEmpty)
+
+private const val MINIMUM_JOINED_NAME_LENGTH = 6
+private const val MINIMUM_DESCRIPTIVE_WORD_LENGTH = 4
+private val VOICE_FILLER_WORDS = setOf("play", "music", "radio", "station", "some", "from", "with", "seven", "listen")

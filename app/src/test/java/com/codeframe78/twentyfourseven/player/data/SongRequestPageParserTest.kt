@@ -34,6 +34,55 @@ class SongRequestPageParserTest {
     }
 
     @Test
+    fun `a layout row around the results and the index is not itself a result`() {
+        val results = parser.parseSearch(
+            """
+                <table><tr>
+                  <td><table>
+                    <tr><th>Artist</th><th>Genre</th></tr>
+                    <tr><td><a href="/modules.php?name=Requests&amp;postartistsearch=true&amp;artist=Example+Composer">Example Composer</a></td><td>Score</td></tr>
+                  </table></td>
+                  <td>Album: # A B C Artist: # A B C</td>
+                </tr></table>
+            """.trimIndent(),
+            origin,
+        )
+
+        assertEquals(listOf("Example Composer" to "Score"), results.map { it.title to it.subtitle })
+    }
+
+    @Test
+    fun `the pager gives the total and where the next page starts`() {
+        fun link(start: Int) = "<a href=\"/modules.php?name=Requests&amp;searchfor=1&amp;searchby=album" +
+            "&amp;searchtext=the&amp;searchpgstart=$start\">page</a>"
+        val middlePage = "<div>2,440 albums in 31 pages: ${link(1)} <b>2</b> ${link(161)} ${link(2401)}</div>"
+
+        assertEquals(SearchPaging(2440, 161), parser.parsePaging(middlePage, origin, currentStart = 81))
+        assertEquals(
+            SearchPaging(2440, null),
+            parser.parsePaging("<div>2440 albums in 31 pages: ${link(1)} ${link(81)}</div>", origin, 2401),
+        )
+        assertEquals(SearchPaging(null, null), parser.parsePaging("<div>This search has an only page.</div>", origin, 1))
+        assertEquals(
+            SearchPaging(null, null),
+            parser.parsePaging(
+                "<div>5 albums in 2 pages: <a href=\"https://foreign.example/modules.php?name=Requests&amp;searchpgstart=81\">2</a></div>",
+                origin,
+                1,
+            ),
+        )
+    }
+
+    @Test
+    fun `an artist's long album list is not cut off at one hundred`() {
+        val rows = (1..115).joinToString("") {
+            "<tr><td><a href=\"/modules.php?name=Album&amp;asin=ALBUM_$it\">Album $it</a></td></tr>"
+        }
+
+        assertEquals(115, parser.parseSearch("<table>$rows</table>", origin).size)
+    }
+
+    @Test
     fun `parses album and artist refinement search rows`() {
         val results = parser.parseSearch(
             """

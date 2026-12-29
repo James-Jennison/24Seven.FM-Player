@@ -137,5 +137,7 @@ class AndroidCommunityNotificationRepositoryTest {
         override fun stop(stationId: StationId) {
             stopped += stationId
         }
+
+        override fun isRunning(): Boolean = started.size > stopped.size
     }
 }

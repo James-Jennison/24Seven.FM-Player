@@ -63,6 +63,19 @@ class AutomotiveMediaCatalogTest {
     }
 
     @Test
+    fun voiceRequestsResolveToAStationStream() {
+        fun voice(query: String) = MediaItem.Builder()
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(query).build())
+            .build()
+
+        val named = requireNotNull(catalog.playbackItems(listOf(voice("play Adagio")), StationId("dfm")))
+        val unnamed = requireNotNull(catalog.playbackItems(listOf(voice("")), StationId("dfm")))
+
+        assertTrue(named.single().mediaId.startsWith("afm:"))
+        assertTrue(unnamed.single().mediaId.startsWith("dfm:"))
+    }
+
+    @Test
     fun upNextListsQueuedTracksWithoutCommunityContentOrTheTrackOnAir() {
         val upcoming = listOf(
             QueueTrack(1, "Final Confrontation", artistName = "Composer One", albumTitle = "Album One"),

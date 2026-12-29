@@ -17,8 +17,10 @@ import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyRepository
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
+import com.codeframe78.twentyfourseven.player.domain.stationCatalogName
 import com.codeframe78.twentyfourseven.player.domain.toSupportedStationIdOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,17 +29,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
- * A visible, user-started monitor for one opted-in station chat. It neither starts
- * at boot nor includes Chat text in the permanent Android notification.
+ * A visible, user-started monitor for one opted-in station chat. While the user leaves it on it is started again
+ * after a restart or app update. Its permanent Android notification includes no Chat text.
  */
 class ChatMentionMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var monitorJob: Job? = null
+    private val refreshLock = Mutex()
 
     private val container get() = (application as RadioApplication).appContainer
     private val monitor by lazy {
@@ -46,37 +52,42 @@ class ChatMentionMonitorService : Service() {
             auth = container.authRepository,
             safety = container.communitySafetyRepository,
             notifications = container.communityNotificationRepository,
+            notificationsBlocked = { areChatMentionNotificationsBlocked() },
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopFromUserAction(intent.stationId())
+            stopFromUserAction(intent.stationId(), startId)
             return START_NOT_STICKY
         }
 
         val stationId = intent?.stationId() ?: runBlocking {
             container.communityNotificationRepository.observeSettings().first().foregroundMonitorStationId
         } ?: run {
-            stopMonitoring()
+            stopMonitoring(startId)
             return START_NOT_STICKY
         }
-        // Android 12 and later can refuse to promote a service the system restarted in the background. The monitor
-        // then turns itself off, so the setting never claims a monitor that is not running.
+        // Android 12 and later can refuse to promote a service the system restarted in the background. The setting
+        // stays on, and opening the app starts the monitor again.
         val promoted = runCatching { startForeground(NOTIFICATION_ID, monitorNotification(stationId)) }.isSuccess
         if (!promoted) {
-            stopFromUserAction(stationId)
+            isRunning = false
+            stopMonitoring(startId)
             return START_NOT_STICKY
         }
+        isRunning = true
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
-            while (isActive && monitor.refresh(stationId)) {
-                delay(POLL_INTERVAL_MILLIS)
-            }
-            if (container.communityNotificationRepository.observeSettings().first().foregroundMonitorEnabled(stationId)) {
-                container.communityNotificationRepository.setForegroundChatMonitorEnabled(stationId, false)
-            }
-            stopMonitoring()
+            runChatMentionMonitor(
+                monitor = monitor,
+                stationId = stationId,
+                notifications = container.communityNotificationRepository,
+                refreshLock = refreshLock,
+                serviceThread = Dispatchers.Main.immediate,
+                pollIntervalMillis = POLL_INTERVAL_MILLIS,
+                stopService = { stopMonitoring(startId) },
+            )
         }
         return START_STICKY
     }
@@ -84,28 +95,30 @@ class ChatMentionMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         monitorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun stopFromUserAction(stationId: StationId?) {
+    private fun stopFromUserAction(stationId: StationId?, startId: Int) {
         monitorJob?.cancel()
         if (stationId == null) {
-            stopMonitoring()
+            stopMonitoring(startId)
             return
         }
         monitorJob = serviceScope.launch {
             container.communityNotificationRepository.setForegroundChatMonitorEnabled(stationId, false)
-            stopMonitoring()
+            withContext(Dispatchers.Main.immediate) { stopMonitoring(startId) }
         }
     }
 
-    private fun stopMonitoring() {
+    /** A start that arrived after [startId], even one not yet delivered, keeps the service alive. */
+    private fun stopMonitoring(startId: Int) {
         monitorJob?.cancel()
         monitorJob = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun monitorNotification(stationId: StationId): Notification {
@@ -140,6 +153,10 @@ class ChatMentionMonitorService : Service() {
         getStringExtra(EXTRA_STATION_ID)?.toSupportedStationIdOrNull()
 
     companion object {
+        /** False in a new process until the service has been started again. */
+        @Volatile
+        internal var isRunning = false
+
         private const val ACTION_START = "com.codeframe78.twentyfourseven.player.action.START_CHAT_MENTION_MONITOR"
         private const val ACTION_STOP = "com.codeframe78.twentyfourseven.player.action.STOP_CHAT_MENTION_MONITOR"
         private const val EXTRA_STATION_ID = "chat_mention_monitor_station_id"
@@ -159,15 +176,60 @@ class ChatMentionMonitorService : Service() {
     }
 }
 
+/**
+ * Polls until the monitor must stop, then ends the service. A job cancelled for a newer start leaves the service
+ * alone: the stop runs on [serviceThread], where starts are delivered, and only if this job is still in charge.
+ */
+internal suspend fun runChatMentionMonitor(
+    monitor: ForegroundChatMentionMonitor,
+    stationId: StationId,
+    notifications: CommunityNotificationRepository,
+    refreshLock: Mutex,
+    serviceThread: CoroutineContext,
+    pollIntervalMillis: Long,
+    stopService: () -> Unit,
+) {
+    var stopReason: ForegroundMonitorStopReason? = null
+    // The monitor is shared between starts, and a cancelled job can still be inside a refresh.
+    while (
+        refreshLock.withLock {
+            monitor.refresh(stationId).also { keepGoing -> if (!keepGoing) stopReason = monitor.stopReason }
+        }
+    ) {
+        delay(pollIntervalMillis)
+    }
+    withContext(serviceThread) {
+        stopReason?.let { reason -> notifications.stopForegroundChatMonitor(stationId, reason) }
+        stopService()
+    }
+}
+
 /** Runs one refresh and returns false when the monitor must stop. */
 internal class ForegroundChatMentionMonitor(
     private val chat: ChatRepository,
     private val auth: AuthRepository,
     private val safety: CommunitySafetyRepository,
     private val notifications: CommunityNotificationRepository,
+    private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val notificationsBlocked: () -> Boolean = { false },
 ) {
+    private var monitored: StationId? = null
+    private var sessionCheckedAt: Long? = null
+    private var refreshed = false
+
+    /** Why the monitor can no longer work, once [refresh] has said to stop. Null when the user turned it off. */
+    var stopReason: ForegroundMonitorStopReason? = null
+        private set
+
     suspend fun refresh(stationId: StationId): Boolean {
         val canonicalStationId = stationId.canonicalized()
+        // Switching the monitor to another station reuses this instance, and nothing learnt about the last one holds.
+        if (canonicalStationId != monitored) {
+            monitored = canonicalStationId
+            sessionCheckedAt = null
+            refreshed = false
+        }
+        stopReason = null
         val settings = notifications.observeSettings().first()
         if (
             !settings.foregroundMonitorEnabled(canonicalStationId) ||
@@ -175,12 +237,29 @@ internal class ForegroundChatMentionMonitor(
         ) return false
 
         val communitySafety = safety.observeSafety().first()
-        if (!communitySafety.canViewCommunityContent) return false
+        if (!communitySafety.canViewCommunityContent) return stopBecause(ForegroundMonitorStopReason.CommunityContentHidden)
+
+        // Not on the first pass: turning the monitor on is what asks for the notification permission.
+        if (refreshed && notificationsBlocked()) return stopBecause(ForegroundMonitorStopReason.NotificationsBlocked)
+        refreshed = true
 
         auth.restoreSession(canonicalStationId)
+        // The chat is read without the session, so only asking the station shows that it has ended the sign-in.
+        val now = elapsedRealtimeMillis()
+        val checkedAt = sessionCheckedAt
+        if (checkedAt == null || now - checkedAt >= SESSION_CHECK_INTERVAL_MILLIS) {
+            sessionCheckedAt = now
+            auth.verifySession(canonicalStationId)
+        }
         val authState = auth.observeAuth(canonicalStationId).first()
         val displayName = authState.displayName
-        if (authState.status != AuthStatus.SignedIn || displayName.isNullOrBlank()) return false
+        when (authState.status) {
+            // A sign-in still under way says nothing yet; the next pass asks again.
+            AuthStatus.Restoring, AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> return true
+            AuthStatus.SignedIn -> Unit
+            else -> return stopBecause(ForegroundMonitorStopReason.SignedOut)
+        }
+        if (displayName.isNullOrBlank()) return stopBecause(ForegroundMonitorStopReason.SignedOut)
 
         chat.refresh(canonicalStationId)
         val chatState = chat.observeCachedChat(canonicalStationId).first()
@@ -201,13 +280,13 @@ internal class ForegroundChatMentionMonitor(
         }
         return true
     }
+
+    private fun stopBecause(reason: ForegroundMonitorStopReason): Boolean {
+        stopReason = reason
+        return false
+    }
 }
 
-private fun stationLabel(stationId: StationId): String = when (stationId.canonicalized().value) {
-    "sst" -> "StreamingSoundtracks.com"
-    "1980s" -> "80s.FM"
-    "afm" -> "Adagio.FM"
-    "dfm" -> "Death.FM"
-    "efm" -> "Entranced.FM"
-    else -> "Station chat"
-}
+private const val SESSION_CHECK_INTERVAL_MILLIS = 10 * 60_000L
+
+internal fun stationLabel(stationId: StationId): String = stationCatalogName(stationId) ?: "Station chat"

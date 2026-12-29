@@ -13,6 +13,7 @@ import com.codeframe78.twentyfourseven.player.domain.StartupStationMode
 import com.codeframe78.twentyfourseven.player.domain.StreamFormat
 import com.codeframe78.twentyfourseven.player.domain.StreamVariant
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
+import com.codeframe78.twentyfourseven.player.domain.stationCatalogName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,7 +25,7 @@ class BootstrapStationRepository(
     private val stations = listOf(
         station(
             id = "sst",
-            name = "StreamingSoundtracks.com",
+            name = checkNotNull(stationCatalogName(StationId("sst"))),
             shortName = "SST",
             description = "Movie, game, TV and anime scores",
             domain = "streamingsoundtracks.com",
@@ -34,7 +35,7 @@ class BootstrapStationRepository(
         ),
         station(
             id = "1980s",
-            name = "1980s.FM",
+            name = checkNotNull(stationCatalogName(StationId("1980s"))),
             shortName = "1980s",
             description = "Music from the 1980s",
             domain = "1980s.fm",
@@ -43,7 +44,7 @@ class BootstrapStationRepository(
         ),
         station(
             id = "afm",
-            name = "Adagio.FM",
+            name = checkNotNull(stationCatalogName(StationId("afm"))),
             shortName = "Adagio",
             description = "Classical and light music",
             domain = "adagio.fm",
@@ -52,7 +53,7 @@ class BootstrapStationRepository(
         ),
         station(
             id = "dfm",
-            name = "Death.FM",
+            name = checkNotNull(stationCatalogName(StationId("dfm"))),
             shortName = "Death",
             description = "Extreme metal",
             domain = "death.fm",
@@ -61,7 +62,7 @@ class BootstrapStationRepository(
         ),
         station(
             id = "efm",
-            name = "Entranced.FM",
+            name = checkNotNull(stationCatalogName(StationId("efm"))),
             shortName = "Entranced",
             description = "Trance and electronic music",
             domain = "entranced.fm",

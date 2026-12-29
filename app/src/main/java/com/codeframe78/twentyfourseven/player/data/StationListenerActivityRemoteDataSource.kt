@@ -35,6 +35,7 @@ internal class StationListenerActivityRemoteDataSource(
     private val parser: ListenerActivityPageParser = ListenerActivityPageParser(),
     private val profileParser: StationExtrasParser = StationExtrasParser(),
     private val sessions: StationAuthSessionCoordinator = StationAuthSessionCoordinator(sessionStore),
+    private val sessionEvidence: AuthLoginResultParser = AuthLoginResultParser(),
     private val connectionFactory: (URI) -> HttpURLConnection = {
         it.toURL().openConnection() as HttpURLConnection
     },
@@ -45,7 +46,14 @@ internal class StationListenerActivityRemoteDataSource(
             val displayName = sessions.displayName(stationId)
                 ?: throw ListenerActivityAuthenticationRequiredException()
             val manager = authenticatedCookieManager(stationId, origin)
-            val historyPage = request(stationId, URI(origin).resolve(REQUEST_HISTORY_PATH), origin, manager)
+            val historyPage = try {
+                request(stationId, URI(origin).resolve(REQUEST_HISTORY_PATH), origin, manager)
+            } catch (failure: StationHttpException) {
+                if (failure.status == STATION_HTTP_FORBIDDEN && showsSignedOutHome(stationId, origin, manager)) {
+                    throw ListenerActivityAuthenticationRequiredException()
+                }
+                throw failure
+            }
             val discovery = parser.parseDiscovery(historyPage, origin, displayName)
             val (cooldown, membership) = coroutineScope {
                 val cooldown = async {
@@ -77,6 +85,16 @@ internal class StationListenerActivityRemoteDataSource(
             sessions.expire(stationId)
             throw failure
         }
+    }
+
+    /** Whether the home page shows a signed-out visitor. A home page that cannot be read says nothing. */
+    private fun showsSignedOutHome(stationId: StationId, origin: String, manager: CookieManager): Boolean {
+        val home = try {
+            request(stationId, URI(origin), origin, manager, STATION_HOME_PAGE_LIMIT)
+        } catch (_: IOException) {
+            return false
+        }
+        return sessionEvidence.showsSignedOutVisitor(home, origin)
     }
 
     /**
@@ -145,7 +163,7 @@ internal class StationListenerActivityRemoteDataSource(
                     uri = uri.resolve(location)
                     return@repeat
                 }
-                if (status !in 200..299) throw IOException("Station returned HTTP $status")
+                if (status !in 200..299) throw StationHttpException(status)
                 val charset = declaredCharset(connection.contentType, StandardCharsets.ISO_8859_1)
                 return connection.inputStream.bufferedReader(charset).use {
                     it.readBounded(responseLimit)

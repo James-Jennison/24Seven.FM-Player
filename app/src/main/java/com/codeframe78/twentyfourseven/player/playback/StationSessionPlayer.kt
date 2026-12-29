@@ -19,7 +19,12 @@ import com.google.common.util.concurrent.ListenableFuture
  * coming up. Those tracks cannot be played or skipped to: a live station decides what plays next.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-internal class StationSessionPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
+internal class StationSessionPlayer(
+    player: Player,
+    private val isReconnecting: () -> Boolean = { false },
+    private val isStopped: () -> Boolean = { false },
+    private val onStop: () -> Unit = {},
+) : ForwardingSimpleBasePlayer(player) {
     private var upNext: List<MediaItem> = emptyList()
 
     /** Replaces the tracks listed after the stream on air. Call on the player's thread. */
@@ -29,8 +34,11 @@ internal class StationSessionPlayer(player: Player) : ForwardingSimpleBasePlayer
         invalidateState()
     }
 
+    /** Re-reads the state after a change the real player did not announce. */
+    fun refresh() = invalidateState()
+
     override fun getState(): State {
-        val state = super.getState()
+        val state = presented(super.getState())
         val commands = state.availableCommands.buildUpon()
             .remove(Player.COMMAND_SEEK_TO_NEXT)
             .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -50,9 +58,36 @@ internal class StationSessionPlayer(player: Player) : ForwardingSimpleBasePlayer
             .build()
     }
 
-    /** Nothing in this list can be jumped to; the fallback streams are switched on the real player. */
-    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> =
-        Futures.immediateVoidFuture()
+    /**
+     * While the service reopens a dropped stream the session stays buffering, which keeps the service in the
+     * foreground with a Pause button. The error a stopped or paused player still holds is not a failure to report.
+     */
+    private fun presented(state: State): State = when {
+        isReconnecting() && !state.timeline.isEmpty -> state.buildUpon()
+            .setPlayerError(null)
+            .setPlaybackState(Player.STATE_BUFFERING)
+            .build()
+
+        state.playerError != null && (isStopped() || !state.playWhenReady) -> state.buildUpon()
+            .setPlayerError(null)
+            .build()
+
+        else -> state
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        onStop()
+        return super.handleStop()
+    }
+
+    /**
+     * Nothing in this list can be jumped to; the fallback streams are switched on the real player. Returning to the
+     * live position is the one seek a radio has, and Play after a stream has ended relies on it.
+     */
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (seekCommand == Player.COMMAND_SEEK_TO_DEFAULT_POSITION) player.seekToDefaultPosition()
+        return Futures.immediateVoidFuture()
+    }
 }
 
 /**

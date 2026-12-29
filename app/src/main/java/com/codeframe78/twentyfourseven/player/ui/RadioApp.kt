@@ -1,5 +1,11 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import android.text.format.DateFormat
+import java.util.Date
+import androidx.compose.ui.text.TextRange
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.filled.Share
@@ -13,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.RequestHistoryEntry
 import com.codeframe78.twentyfourseven.player.ui.theme.requestAvailableGreen
 import androidx.compose.material.icons.filled.HelpOutline
@@ -75,6 +82,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.produceState
+import android.os.SystemClock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -91,6 +102,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +135,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.clip
+import com.codeframe78.twentyfourseven.player.playback.keepsListening
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.clickable
@@ -241,7 +254,25 @@ internal data class CommunitySafetyActions(
     val onDismissReport: () -> Unit = {},
     val onSetChatMentionsEnabled: (StationId, Boolean) -> Unit = { _, _ -> },
     val onSetForegroundChatMentionMonitorEnabled: (StationId, Boolean) -> Unit = { _, _ -> },
+    /** Android is not showing this app's Chat mention notifications. */
+    val areChatNotificationsBlocked: Boolean = false,
+    val onOpenNotificationSettings: () -> Unit = {},
 )
+
+/** Turning either mention switch on is the moment to ask Android for permission to show the notification. */
+internal fun CommunitySafetyActions.requestingNotificationPermission(request: () -> Unit): CommunitySafetyActions {
+    val original = this
+    return copy(
+        onSetChatMentionsEnabled = { stationId, enabled ->
+            original.onSetChatMentionsEnabled(stationId, enabled)
+            if (enabled) request()
+        },
+        onSetForegroundChatMentionMonitorEnabled = { stationId, enabled ->
+            original.onSetForegroundChatMentionMonitorEnabled(stationId, enabled)
+            if (enabled) request()
+        },
+    )
+}
 
 @Composable
 internal fun RadioApp(
@@ -280,6 +311,9 @@ internal fun RadioApp(
     privateMessageActions: PrivateMessageActions = PrivateMessageActions(),
     stationExtrasActions: StationExtrasActions = StationExtrasActions(),
     albumActions: AlbumActions = AlbumActions(),
+    onChatDraftChange: (StationId, String) -> Unit = { _, _ -> },
+    onLoadMoreRequestResults: () -> Unit = {},
+    onShowSelectedStationChat: () -> Unit = {},
 ) {
     val profileOpener = stationExtrasActions.onOpenProfile.takeIf {
         state.selectedStation?.capabilities?.supportsMemberProfiles == true &&
@@ -287,6 +321,11 @@ internal fun RadioApp(
     }
     val albumOpener = albumActions.onOpen.takeIf { state.selectedStation?.capabilities?.supportsRequests == true }
     var showMessages by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    var closedForChatRequest by rememberSaveable { mutableStateOf(state.chatOpenRequest) }
+    LaunchedEffect(state.chatOpenRequest) {
+        if (state.chatOpenRequest > closedForChatRequest) showMessages = false
+        closedForChatRequest = state.chatOpenRequest
+    }
     val messagesOpener: (() -> Unit)? = if (state.selectedStation?.capabilities?.supportsPrivateMessages == true) {
         { showMessages = true }
     } else {
@@ -294,11 +333,19 @@ internal fun RadioApp(
     }
     CompositionLocalProvider(
         LocalStationExtrasActions provides stationExtrasActions,
+        LocalLoadMoreRequestResults provides onLoadMoreRequestResults,
+        LocalChatDraftChange provides onChatDraftChange,
         LocalMemberProfileOpener provides profileOpener,
         LocalAlbumOpener provides albumOpener,
         LocalMessagesOpener provides messagesOpener,
+        LocalShowSelectedStationChat provides onShowSelectedStationChat,
     ) {
-        RadioAppContent(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions)
+        // A confirmed request shows its result in the Queue, so the messages screen it may have started from closes.
+        val confirmRequest: (String) -> Unit = { message ->
+            showMessages = false
+            onConfirmRequest(message)
+        }
+        RadioAppContent(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, confirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions)
         if (showMessages && messagesOpener != null) {
             PrivateMessagesScreen(state, privateMessageActions, communitySafetyActions) { showMessages = false }
         }
@@ -347,12 +394,27 @@ private fun RadioAppContent(
     trackActions: TrackActions,
 ) {
     var showTerms by rememberSaveable { mutableStateOf(false) }
+    var closedTermsForChatRequest by rememberSaveable { mutableStateOf(state.chatOpenRequest) }
+    LaunchedEffect(state.chatOpenRequest) {
+        if (state.chatOpenRequest > closedTermsForChatRequest) showTerms = false
+        closedTermsForChatRequest = state.chatOpenRequest
+    }
+    // One place holds what each tab has typed or chosen while another tab is shown.
+    val destinationStates = rememberSaveableStateHolder()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (usesNavigationRail(maxWidth, maxHeight)) {
-            TabletShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions) { showTerms = true }
-        } else {
-            PhoneShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+        val usesRail = usesNavigationRail(maxWidth, maxHeight)
+        val isCoverDisplay = !usesRail && isCoverDisplayWindow(maxWidth, maxHeight)
+        AppShell(state, usesRail, isCoverDisplay, onSelectDestination, onPlay, onPause) { padding ->
+            destinationStates.SaveableStateProvider(state.destination.name) {
+                DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, { showTerms = true }, isCoverDisplay, trackActions)
+            }
         }
+        if (state.destination != MainDestination.Favorites && state.album == null) {
+            RequestResultDialog(state, onCancelRequest)
+        }
+        MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
+        // One confirmation for every place a request can start from; it opens last, so it sits above those screens.
+        RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest) { showTerms = true }
     }
     if (showTerms) {
         CommunityTermsDialog(
@@ -368,99 +430,106 @@ private fun RadioAppContent(
     AlbumRatingDialog(state, trackActions)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The frame around every destination: a navigation rail on wide windows, a navigation bar otherwise. The
+ * destination is composed from this one place whatever the window's shape, so turning or unfolding the device does
+ * not lose what was typed or chosen on it.
+ */
 @Composable
-private fun PhoneShell(
+private fun AppShell(
     state: MainUiState,
-    onSelectStation: (StationId) -> Unit,
+    usesRail: Boolean,
+    isCoverDisplay: Boolean,
     onSelectDestination: (MainDestination) -> Unit,
     onPlay: () -> Unit,
     onPause: () -> Unit,
-    onStop: () -> Unit,
-    sleepTimerActions: SleepTimerActions,
-    audioOutputActions: AudioOutputActions,
-    diagnosticUi: DiagnosticUi,
-    feedbackUi: FeedbackUi,
-    onRefreshQueue: () -> Unit,
-    onRefreshFavorites: () -> Unit,
-    onRefreshListenerActivity: () -> Unit,
-    onRefreshChat: () -> Unit,
-    onSendChatMessage: (String) -> Unit,
-    onLoadChatEmoticons: () -> Unit,
-    onRefreshAuth: (StationId) -> Unit,
-    onSignIn: (StationId, String, String, String) -> Unit,
-    onSignOut: (StationId) -> Unit,
-    onSearchRequests: (String, RequestSearchField) -> Unit,
-    onSuggestRequest: (RequestSuggestionMode) -> Unit,
-    onOpenRequestAlbum: (RequestSearchTarget) -> Unit,
-    onPrepareRequest: (String) -> Unit,
-    onPrepareFavoriteRequest: (FavoriteTrack) -> Unit,
-    onCancelRequest: () -> Unit,
-    onConfirmRequest: (String) -> Unit,
-    onUseLastStationAtStartup: () -> Unit,
-    onSetStartupStation: (StationId) -> Unit,
-    onOpenStationPage: (StationPage) -> Unit,
-    communitySafetyActions: CommunitySafetyActions,
-    isCoverDisplay: Boolean,
-    onOpenAppGuide: () -> Unit,
-    trackActions: TrackActions,
-    onReviewTerms: () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
 ) {
     val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
-    Scaffold(
-        topBar = {
-            if (!isCoverDisplay) {
-                StationTopBar(state)
+    Row(Modifier.fillMaxSize()) {
+        if (usesRail) {
+            NavigationRail(Modifier.fillMaxHeight().testTag("tablet_navigation_rail")) {
+                Spacer(Modifier.height(12.dp))
+                val unreadMessages = state.privateMessages?.unreadCount ?: 0
+                val accent = stationPalette(state.selectedStation?.id).themedAccent()
+                navigationItems.forEach { item ->
+                    NavigationRailItem(
+                        selected = state.destination == item.destination,
+                        onClick = { onSelectDestination(item.destination) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                            selectedTextColor = accent,
+                            indicatorColor = accent.copy(alpha = 0.22f),
+                        ),
+                        icon = { NavigationItemIcon(item, unreadMessages) },
+                        label = if (showNavigationLabels) {
+                            {
+                                Text(
+                                    item.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
+                    )
+                }
             }
-        },
-        bottomBar = {
-            if (isCoverDisplay) {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+            VerticalDivider(Modifier.fillMaxHeight())
+        }
+        Scaffold(
+            modifier = Modifier.weight(1f),
+            topBar = {
+                if (!isCoverDisplay) {
+                    StationTopBar(state)
                 }
-            } else {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
-                }
-                NavigationBar(Modifier.testTag("phone_navigation_bar")) {
-                    val unreadMessages = state.privateMessages?.unreadCount ?: 0
-                    val accent = stationPalette(state.selectedStation?.id).themedAccent()
-                    navigationItems.forEach { item ->
-                        NavigationBarItem(
-                            selected = state.destination == item.destination,
-                            onClick = { onSelectDestination(item.destination) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                selectedTextColor = accent,
-                                indicatorColor = accent.copy(alpha = 0.22f),
-                            ),
-                            icon = { NavigationItemIcon(item, unreadMessages) },
-                            label = if (showNavigationLabels) {
-                                {
-                                    Text(
-                                        item.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
-                        )
+            },
+            bottomBar = {
+                val showMiniPlayer = state.destination != MainDestination.Player
+                val showNavigationBar = !usesRail && !isCoverDisplay
+                // Scaffold places everything in this slot at the same spot, so the two bars need a column of their
+                // own. With neither, the slot stays empty, as Scaffold expects for a screen without a bottom bar.
+                if (showMiniPlayer || showNavigationBar) Column {
+                    if (showMiniPlayer) {
+                        PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+                    }
+                    if (showNavigationBar) {
+                        NavigationBar(Modifier.testTag("phone_navigation_bar")) {
+                            val unreadMessages = state.privateMessages?.unreadCount ?: 0
+                            val accent = stationPalette(state.selectedStation?.id).themedAccent()
+                            navigationItems.forEach { item ->
+                                NavigationBarItem(
+                                    selected = state.destination == item.destination,
+                                    onClick = { onSelectDestination(item.destination) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                        selectedTextColor = accent,
+                                        indicatorColor = accent.copy(alpha = 0.22f),
+                                    ),
+                                    icon = { NavigationItemIcon(item, unreadMessages) },
+                                    label = if (showNavigationLabels) {
+                                        {
+                                            Text(
+                                                item.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        },
-    ) { padding ->
-        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions)
+            },
+            content = content,
+        )
     }
-    if (state.destination != MainDestination.Favorites && state.album == null) {
-        RequestResultDialog(state, onCancelRequest)
-    }
-    MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
-    // One confirmation for every place a request can start from; it opens last, so it sits above those screens.
-    RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest, onReviewTerms)
 }
 
 /**
@@ -478,94 +547,6 @@ private fun isCoverDisplayWindow(maxWidth: androidx.compose.ui.unit.Dp, maxHeigh
     if (maxWidth > 480.dp || maxHeight > 480.dp) return false
     val aspectRatio = maxWidth.value / maxHeight.value
     return aspectRatio in 0.8f..1.5f
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabletShell(
-    state: MainUiState,
-    onSelectStation: (StationId) -> Unit,
-    onSelectDestination: (MainDestination) -> Unit,
-    onPlay: () -> Unit,
-    onPause: () -> Unit,
-    onStop: () -> Unit,
-    sleepTimerActions: SleepTimerActions,
-    audioOutputActions: AudioOutputActions,
-    diagnosticUi: DiagnosticUi,
-    feedbackUi: FeedbackUi,
-    onRefreshQueue: () -> Unit,
-    onRefreshFavorites: () -> Unit,
-    onRefreshListenerActivity: () -> Unit,
-    onRefreshChat: () -> Unit,
-    onSendChatMessage: (String) -> Unit,
-    onLoadChatEmoticons: () -> Unit,
-    onRefreshAuth: (StationId) -> Unit,
-    onSignIn: (StationId, String, String, String) -> Unit,
-    onSignOut: (StationId) -> Unit,
-    onSearchRequests: (String, RequestSearchField) -> Unit,
-    onSuggestRequest: (RequestSuggestionMode) -> Unit,
-    onOpenRequestAlbum: (RequestSearchTarget) -> Unit,
-    onPrepareRequest: (String) -> Unit,
-    onPrepareFavoriteRequest: (FavoriteTrack) -> Unit,
-    onCancelRequest: () -> Unit,
-    onConfirmRequest: (String) -> Unit,
-    onUseLastStationAtStartup: () -> Unit,
-    onSetStartupStation: (StationId) -> Unit,
-    onOpenStationPage: (StationPage) -> Unit,
-    communitySafetyActions: CommunitySafetyActions,
-    onOpenAppGuide: () -> Unit,
-    trackActions: TrackActions,
-    onReviewTerms: () -> Unit,
-) {
-    val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
-    Row(Modifier.fillMaxSize()) {
-        NavigationRail(Modifier.fillMaxHeight().testTag("tablet_navigation_rail")) {
-            Spacer(Modifier.height(12.dp))
-            val unreadMessages = state.privateMessages?.unreadCount ?: 0
-            val accent = stationPalette(state.selectedStation?.id).themedAccent()
-            navigationItems.forEach { item ->
-                NavigationRailItem(
-                    selected = state.destination == item.destination,
-                    onClick = { onSelectDestination(item.destination) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                        selectedTextColor = accent,
-                        indicatorColor = accent.copy(alpha = 0.22f),
-                    ),
-                    icon = { NavigationItemIcon(item, unreadMessages) },
-                    label = if (showNavigationLabels) {
-                        {
-                            Text(
-                                item.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
-                )
-            }
-        }
-        VerticalDivider(Modifier.fillMaxHeight())
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            topBar = { StationTopBar(state) },
-            bottomBar = {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
-                }
-            },
-        ) { padding ->
-            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions)
-        }
-        if (state.destination != MainDestination.Favorites && state.album == null) {
-            RequestResultDialog(state, onCancelRequest)
-        }
-        MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
-        RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest, onReviewTerms)
-    }
 }
 
 /** The station is the headline: its logo and its full name, which always stays on one line and is never broken up. */
@@ -676,11 +657,57 @@ private fun DestinationContent(
             onCancelRequest = onCancelRequest,
             onOpenAccount = { onSelectDestination(MainDestination.More) },
         )
-        MainDestination.Chat -> ChatScreen(state, padding, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, communitySafetyActions, onReviewTerms)
+        MainDestination.Chat -> OtherStationChatFrame(state, padding) { chatPadding ->
+            ChatScreen(state, chatPadding, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, communitySafetyActions, onReviewTerms)
+        }
         MainDestination.Queue -> QueueScreen(state, padding, onRefreshQueue, communitySafetyActions)
         MainDestination.More -> MoreScreen(state, padding, onRefreshAuth, onSignIn, onSignOut, onRefreshListenerActivity, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, diagnosticUi, feedbackUi, onOpenAppGuide, onReviewTerms)
     }
 }
+
+/**
+ * While Chat shows a station other than the selected one, says so above whatever the chat shows, so nobody sends to
+ * a station they did not mean to.
+ */
+@Composable
+private fun OtherStationChatFrame(
+    state: MainUiState,
+    padding: PaddingValues,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val playing = state.otherSelectedStation
+    val shown = state.selectedStation
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        if (playing != null && shown != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .testTag("other_station_chat_banner"),
+            ) {
+                Text(
+                    otherStationChatNotice(shown.name, playing.name, state.playback.status.keepsListening),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                TextButton(
+                    onClick = LocalShowSelectedStationChat.current,
+                    modifier = Modifier.align(Alignment.End).testTag("show_selected_station_chat"),
+                ) { Text("Show ${playing.name} chat", color = MaterialTheme.colorScheme.onTertiaryContainer) }
+            }
+        }
+        // The content keeps one place in the composition, so what is typed survives the banner coming and going.
+        Box(Modifier.weight(1f).fillMaxWidth()) { content(PaddingValues(0.dp)) }
+    }
+}
+
+internal fun otherStationChatNotice(shownName: String, selectedName: String, isPlaying: Boolean): String {
+    val selected = if (isPlaying) "is still playing" else "is still your selected station"
+    return "This is $shownName chat, and messages you send go there. $selectedName $selected."
+}
+
+private val LocalShowSelectedStationChat = staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 private fun ChatScreen(
@@ -730,6 +757,10 @@ private fun ChatScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            chat.refreshNotice?.let { notice ->
+                Spacer(Modifier.height(8.dp))
+                Text(notice, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(16.dp))
             TextButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
@@ -750,24 +781,31 @@ private fun ChatMessages(
     communitySafetyActions: CommunitySafetyActions,
 ) {
     val chat = checkNotNull(state.chat)
-    var draft by rememberSaveable(state.selectedStation?.id?.value, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue())
+    val stationId = state.selectedStation?.id
+    val onDraftChange = LocalChatDraftChange.current
+    // The ViewModel owns the unsent text; this copy adds the cursor and follows typing without a round trip.
+    var draft by remember(stationId) {
+        mutableStateOf(TextFieldValue(state.chatDraft, TextRange(state.chatDraft.length)))
     }
-    var awaitingSend by remember(state.selectedStation?.id) { mutableStateOf(false) }
-    var pickerOpen by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    fun edit(value: TextFieldValue) {
+        draft = value
+        stationId?.let { onDraftChange(it, value.text) }
+    }
+    var pickerOpen by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(false) } }
     var pickerNotice by remember { mutableStateOf<String?>(null) }
     val messageKeys = remember(chat.messages) { chatMessageKeys(chat.messages) }
     val signedIn = state.auth?.status == AuthStatus.SignedIn
     val ownNick = state.auth?.displayName?.takeIf { signedIn }
-    LaunchedEffect(chat.isSending, chat.sendErrorMessage, chat.messages) {
-        if (awaitingSend && !chat.isSending) {
-            if (chat.sendErrorMessage != null) {
-                awaitingSend = false
-            } else {
-                draft = TextFieldValue()
-                awaitingSend = false
-            }
+    val listState = key(stationId) { rememberLazyListState() }
+    val headKey = messageKeys.firstOrNull()
+    val listMemory = remember(stationId) { ChatListMemory(headKey, chat.lastSent?.sequence ?: 0) }
+    // Before the list is measured again, while it still knows which row the reader was on.
+    SideEffect {
+        val sent = chat.lastSent
+        if (sent != null && sent.sequence != listMemory.sentSequence && draft.text.trim() == sent.text) {
+            draft = TextFieldValue()
         }
+        listMemory.follow(listState, headKey, sent)
     }
     Column(Modifier.fillMaxSize().padding(padding)) {
         // The channel bar: the room and its station, as an IRC client titles a window.
@@ -825,9 +863,27 @@ private fun ChatMessages(
                 TextButton(onClick = communitySafetyActions.onAcknowledgeMessageActionsHint) { Text("Got it") }
             }
         }
+        val staleNotice = chat.errorMessage?.let { error ->
+            val context = LocalContext.current
+            val readAt = chat.lastUpdatedAtEpochMillis?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
+            if (readAt == null) error else "$error Last updated $readAt."
+        }
+        (staleNotice ?: chat.refreshNotice)?.let { notice ->
+            Text(
+                notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("chat_refresh_notice"),
+            )
+        }
         RefreshableBox(onRefresh = onRefresh, modifier = Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("chat_list"),
+            state = listState,
             reverseLayout = true,
             contentPadding = PaddingValues(vertical = 6.dp),
         ) {
@@ -895,12 +951,8 @@ private fun ChatMessages(
         }
         HorizontalDivider()
         if (signedIn) {
-            val send = {
-                if (draft.text.isNotBlank() && !chat.isSending) {
-                    awaitingSend = true
-                    onSendMessage(draft.text)
-                }
-            }
+            val canSend = draft.text.isNotBlank() && !chat.isSending && !chat.isAwaitingSendCheck
+            val send = { if (canSend) onSendMessage(draft.text) }
             if (pickerOpen) {
                 ChatEmoticonPicker(
                     stationName = state.selectedStation?.name,
@@ -915,7 +967,7 @@ private fun ChatMessages(
                         if (next == null) {
                             pickerNotice = "This smiley would pass the 255-character limit."
                         } else {
-                            draft = next
+                            edit(next)
                             pickerNotice = null
                         }
                     },
@@ -939,24 +991,26 @@ private fun ChatMessages(
                     ) {
                         Icon(Icons.Default.Mood, contentDescription = "Smilies")
                     }
+                    val wireLength = stationChatLength(draft.text)
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { if (it.text.length <= 255) draft = it },
+                        onValueChange = { if (it.text.length <= 255) edit(it) },
                         placeholder = { Text("Message", style = ChatLineStyle()) },
                         textStyle = ChatLineStyle(),
                         // The limit only matters once it is close.
-                        supportingText = if (draft.text.length >= 200) {
-                            { Text("${draft.text.length}/255") }
+                        supportingText = if (wireLength >= 200) {
+                            { Text("$wireLength/255") }
                         } else {
                             null
                         },
+                        isError = wireLength > 255,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         enabled = !chat.isSending,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { send() }),
                     )
-                    IconButton(onClick = send, enabled = draft.text.isNotBlank() && !chat.isSending) {
+                    IconButton(onClick = send, enabled = canSend) {
                         if (chat.isSending) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
@@ -966,8 +1020,17 @@ private fun ChatMessages(
                 }
             }
         } else {
+            // An expired session is found by sending, and removes the composer that would have said so.
+            chat.sendErrorMessage?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                )
+            }
             Text(
-                "Sign in from More to send messages.",
+                if (state.auth.isCheckingSignIn) CHECKING_SIGN_IN else "Sign in from More to send messages.",
                 style = ChatLineStyle(),
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1313,6 +1376,10 @@ private fun QueueScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            queue.notice?.let { notice ->
+                Spacer(Modifier.height(8.dp))
+                Text(notice, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(16.dp))
             TextButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
@@ -1324,6 +1391,7 @@ private fun QueueScreen(
             queue.recentlyPlayed,
             queue.isStale,
             queue.errorMessage,
+            queue.notice,
             padding,
             onRefresh,
             state.selectedStation?.id,
@@ -1341,6 +1409,7 @@ private fun QueueLists(
     history: List<HistoryTrack>,
     isStale: Boolean,
     refreshMessage: String?,
+    notice: String?,
     padding: PaddingValues,
     onRefresh: () -> Unit,
     stationId: StationId?,
@@ -1361,6 +1430,7 @@ private fun QueueLists(
                 }
             }
         }
+        notice?.let { item { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         if (isStale) {
             item {
                 Text(
@@ -1686,6 +1756,8 @@ private fun MoreScreen(
                 state,
                 communitySafetyActions.onSetChatMentionsEnabled,
                 communitySafetyActions.onSetForegroundChatMentionMonitorEnabled,
+                communitySafetyActions.areChatNotificationsBlocked,
+                communitySafetyActions.onOpenNotificationSettings,
             )
         }
         SettingsGroup("App") {
@@ -1754,11 +1826,24 @@ private fun AboutFooter() {
     )
 }
 
+internal fun monitorStopNotice(reason: ForegroundMonitorStopReason, stationName: String): String {
+    val cause = when (reason) {
+        ForegroundMonitorStopReason.SignedOut -> "you are signed out of $stationName"
+        ForegroundMonitorStopReason.NotificationsBlocked -> "notifications are blocked"
+        ForegroundMonitorStopReason.CommunityContentHidden -> "community content is turned off"
+        ForegroundMonitorStopReason.StationUnavailable -> "the station it watched is no longer in the app"
+        ForegroundMonitorStopReason.NotStarted -> "Android did not let it start"
+    }
+    return "The closed-app monitor was turned off because $cause."
+}
+
 @Composable
 private fun CommunityNotificationSection(
     state: MainUiState,
     onSetChatMentionsEnabled: (StationId, Boolean) -> Unit,
     onSetForegroundChatMentionMonitorEnabled: (StationId, Boolean) -> Unit,
+    areNotificationsBlocked: Boolean,
+    onOpenNotificationSettings: () -> Unit,
 ) {
     val station = state.selectedStation ?: return
     val enabled = state.communityNotifications.chatMentionsEnabled(station.id)
@@ -1774,6 +1859,9 @@ private fun CommunityNotificationSection(
     ) {
         Card(Modifier.fillMaxWidth().testTag("community_notification_controls")) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                state.communityNotifications.monitorStop
+                    ?.takeIf { it.stationId == null || it.stationId == station.id }
+                    ?.let { Footnote(monitorStopNotice(it.reason, station.shortName)) }
                 SettingSwitchRow(
                     title = "Mention notifications",
                     description = "Tells you when your ${station.shortName} name comes up in chat. Members you blocked are ignored.",
@@ -1785,7 +1873,9 @@ private fun CommunityNotificationSection(
                 )
                 if (!eligible) {
                     Footnote(
-                        if (enabled) {
+                        if (state.auth.isCheckingSignIn) {
+                            CHECKING_SIGN_IN
+                        } else if (enabled) {
                             "Paused until you sign in and show community content for this station. You can still turn it off."
                         } else {
                             "Sign in and show community content for this station to turn this on."
@@ -1802,6 +1892,13 @@ private fun CommunityNotificationSection(
                     onCheckedChange = { onSetForegroundChatMentionMonitorEnabled(station.id, it) },
                 )
                 if (!enabled && eligible) Footnote("Turn on mention notifications first.")
+                if ((enabled || monitorEnabled) && areNotificationsBlocked) {
+                    Footnote("Android is blocking these notifications, so mentions will not alert you.")
+                    TextButton(
+                        onClick = onOpenNotificationSettings,
+                        modifier = Modifier.testTag("open_notification_settings"),
+                    ) { Text("Open notification settings") }
+                }
                 Footnote(
                     if (monitorEnabled) {
                         "Watching stops if you sign out or hide community content. Message text is never shown in notifications."
@@ -2373,14 +2470,17 @@ private fun AccountSection(
                 visibleAccounts.chunked(2).forEach { rowAccounts ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         rowAccounts.forEach { account ->
-                            AccountCard(
-                                account = account,
-                                isSelectedStation = account.station.id == state.selectedStation?.id,
-                                onRefresh = onRefresh,
-                                onSignIn = onSignIn,
-                                onSignOut = onSignOut,
-                                modifier = Modifier.weight(1f),
-                            )
+                            // Keyed, so what was typed for one station's sign-in stays with that station.
+                            key(account.station.id.value) {
+                                AccountCard(
+                                    account = account,
+                                    isSelectedStation = account.station.id == state.selectedStation?.id,
+                                    onRefresh = onRefresh,
+                                    onSignIn = onSignIn,
+                                    onSignOut = onSignOut,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                         if (rowAccounts.size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -2389,13 +2489,15 @@ private fun AccountSection(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 visibleAccounts.forEach { account ->
-                    AccountCard(
-                        account = account,
-                        isSelectedStation = account.station.id == state.selectedStation?.id,
-                        onRefresh = onRefresh,
-                        onSignIn = onSignIn,
-                        onSignOut = onSignOut,
-                    )
+                    key(account.station.id.value) {
+                        AccountCard(
+                            account = account,
+                            isSelectedStation = account.station.id == state.selectedStation?.id,
+                            onRefresh = onRefresh,
+                            onSignIn = onSignIn,
+                            onSignOut = onSignOut,
+                        )
+                    }
                 }
             }
         }
@@ -2421,13 +2523,27 @@ private fun ListenerActivitySection(
     if (!station.capabilities.supportsListenerActivity) return
     val activity = state.listenerActivity
     val membershipLabel = membershipLabel(activity?.membershipTier, activity?.rankTitle)
+    // The station states how long is left when the page is read, so the screen counts down from then.
+    val loadedAt = activity?.loadedAtElapsedMillis
+    val now by produceState(SystemClock.elapsedRealtime(), loadedAt) {
+        while (loadedAt != null) {
+            value = SystemClock.elapsedRealtime()
+            delay(15_000L)
+        }
+    }
+    val waitMinutes = activity?.remainingWaitMinutes(now)
     val readinessLabel = when (activity?.requestReadiness) {
         RequestReadiness.Ready -> "Ready to request"
-        RequestReadiness.Waiting -> activity.waitMinutes?.let { if (it == 1) "Wait 1 minute" else "Wait $it minutes" }
-            ?: "Request cooldown active"
+        RequestReadiness.Waiting -> waitMinutes?.let {
+            when (it) {
+                0 -> "Wait time has passed"
+                1 -> "Wait 1 minute"
+                else -> "Wait $it minutes"
+            }
+        } ?: "Request cooldown active"
         RequestReadiness.Unknown, null -> "Not reported by station"
     }
-    var showAllRequests by rememberSaveable(station.id.value) { mutableStateOf(false) }
+    var showAllRequests by key(station.id.value) { rememberSaveable { mutableStateOf(false) } }
 
     if (showTitle) Text("Request activity", style = MaterialTheme.typography.titleMedium)
     Card(Modifier.fillMaxWidth().testTag("listener_activity_card")) {
@@ -2456,6 +2572,7 @@ private fun ListenerActivitySection(
                 }
             }
             when {
+                state.auth.isCheckingSignIn -> Text(CHECKING_SIGN_IN, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.auth?.status != AuthStatus.SignedIn -> Text(
                     "Sign in to ${station.shortName} above to see your request activity.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2476,8 +2593,8 @@ private fun ListenerActivitySection(
                     color = MaterialTheme.colorScheme.error,
                 )
                 else -> {
-                    RequestClockTile(activity.requestReadiness, activity.waitMinutes, readinessLabel)
-                    activity.queuedRequestWaitSeconds?.let { seconds ->
+                    RequestClockTile(activity.requestReadiness, waitMinutes, readinessLabel)
+                    activity.remainingQueuedWaitSeconds(now)?.let { seconds ->
                         ListenerStatusRow("Your queued request", queuedRequestLabel(seconds))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2571,13 +2688,22 @@ private fun RequestClockTile(readiness: RequestReadiness, waitMinutes: Int?, des
     }
     val headline = when (readiness) {
         RequestReadiness.Ready -> "Ready to request"
-        RequestReadiness.Waiting -> waitMinutes?.let { if (it == 1) "Next request in 1 minute" else "Next request in $it minutes" }
-            ?: "Request clock running"
+        RequestReadiness.Waiting -> waitMinutes?.let {
+            when (it) {
+                0 -> "Wait time has passed"
+                1 -> "Next request in 1 minute"
+                else -> "Next request in $it minutes"
+            }
+        } ?: "Request clock running"
         RequestReadiness.Unknown -> "Request clock unavailable"
     }
     val detail = when (readiness) {
         RequestReadiness.Ready -> "You can send a request now."
-        RequestReadiness.Waiting -> "Your request clock is counting down."
+        RequestReadiness.Waiting -> if (waitMinutes == 0) {
+            "Refresh to check whether you can request now."
+        } else {
+            "Your request clock is counting down."
+        }
         RequestReadiness.Unknown -> "The station did not report it."
     }
     StatusTile(
@@ -2756,11 +2882,17 @@ private fun AccountCard(
                         modifier = Modifier.testTag("account_sign_out_${station.id.value}"),
                     ) { Text("Sign out") }
                 }
-                AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> {
+                AuthStatus.Restoring, AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(28.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(if (auth.status == AuthStatus.SigningIn) "Signing in…" else "Loading sign-in…")
+                        Text(
+                            when (auth.status) {
+                                AuthStatus.Restoring -> CHECKING_SIGN_IN
+                                AuthStatus.SigningIn -> "Signing in…"
+                                else -> "Loading sign-in…"
+                            },
+                        )
                     }
                 }
                 AuthStatus.Unavailable -> {
@@ -2918,6 +3050,7 @@ private fun AccountStationIdentity(
 private fun AccountStatusBadge(stationName: String, stationId: StationId, status: AuthStatus) {
     val (label, color) = when (status) {
         AuthStatus.SignedIn -> "Signed in" to MaterialTheme.colorScheme.primary
+        AuthStatus.Restoring -> "Checking" to MaterialTheme.colorScheme.secondary
         AuthStatus.LoadingChallenge -> "Loading" to MaterialTheme.colorScheme.secondary
         AuthStatus.SigningIn -> "Signing in" to MaterialTheme.colorScheme.secondary
         AuthStatus.Expired -> "Expired" to MaterialTheme.colorScheme.error
@@ -2941,6 +3074,8 @@ private fun AccountStatusBadge(stationName: String, stationId: StationId, status
     }
 }
 
+private val LocalLoadMoreRequestResults = staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
 private fun SongRequestSection(
     state: MainUiState,
@@ -2952,9 +3087,9 @@ private fun SongRequestSection(
     showTitle: Boolean = true,
 ) {
     val requests = state.requests
-    var query by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var field by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(RequestSearchField.Title) }
-    var trackSortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(TrackSortOrder.LibraryOrder) }
+    var query by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf("") } }
+    var field by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(RequestSearchField.Title) } }
+    var trackSortOrder by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(TrackSortOrder.LibraryOrder) } }
     var trackSortMenuOpen by remember { mutableStateOf(false) }
     val signedIn = state.auth?.status == AuthStatus.SignedIn
 
@@ -3056,12 +3191,29 @@ private fun SongRequestSection(
                         }
                     }
                 }
+                if (requests.nextSearchStart != null) {
+                    val shown = requests.searchTotal?.let { "Showing ${results.size} of $it results." }
+                        ?: "Showing the first ${results.size} results."
+                    Footnote("$shown Load more, or narrow your search.")
+                    val loadMore = LocalLoadMoreRequestResults.current
+                    OutlinedButton(
+                        onClick = loadMore,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("library_search_load_more"),
+                    ) { Text("Load more results") }
+                }
             }
 
             requests?.tracks?.takeIf { it.isNotEmpty() }?.let { tracks ->
                 Text(requests.albumTitle ?: "Album tracks", style = MaterialTheme.typography.titleSmall)
                 if (!signedIn) {
-                    Text("Sign in to request a track. Library browsing remains available without an account.")
+                    Text(
+                        if (state.auth.isCheckingSignIn) {
+                            CHECKING_SIGN_IN
+                        } else {
+                            "Sign in to request a track. Library browsing remains available without an account."
+                        },
+                    )
                 }
                 Box {
                     TextButton(
@@ -3103,8 +3255,7 @@ private fun RequestResultDialog(
     onDismiss: () -> Unit,
 ) {
     val requests = state.requests ?: return
-    val error = requests.errorMessage
-    val message = error ?: requests.notice ?: return
+    val message = requests.requestResultMessage ?: return
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Request status") },

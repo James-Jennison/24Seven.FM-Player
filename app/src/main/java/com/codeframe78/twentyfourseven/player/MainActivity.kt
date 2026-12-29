@@ -23,6 +23,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
+import com.codeframe78.twentyfourseven.player.ui.requestingNotificationPermission
+import com.codeframe78.twentyfourseven.player.data.areChatMentionNotificationsBlocked
+import android.provider.Settings
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -84,6 +87,8 @@ import java.time.Instant
 class MainActivity : AppCompatActivity() {
     private var audioOutputRefreshJob: Job? = null
     private val requestedChatStationId = MutableStateFlow<String?>(null)
+    /** A launcher shortcut was used on the running app; it asks for its station, so a mention's chat is left. */
+    private val stationShortcutOpened = MutableStateFlow(false)
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -194,21 +199,32 @@ class MainActivity : AppCompatActivity() {
                 ),
             )
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            state.selectedStation?.let { station ->
+            (state.otherSelectedStation ?: state.selectedStation)?.let { station ->
                 restoredStation = station.id
                 stationRestored = true
             }
             // Returning to the app is a moment to learn about new private messages.
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.refreshUnreadPrivateMessages() }
+            // A force stop, or a start Android refused, leaves the closed-app monitor stopped though it is on.
+            LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.reconcileChatMonitor() }
             val chatStationId = requestedChatStationId.collectAsStateWithLifecycle().value
             val appGuideState = container.appGuideRepository.state.collectAsStateWithLifecycle().value
             var manualGuideOpen by rememberSaveable { mutableStateOf(false) }
             val showAppGuide = manualGuideOpen || appGuideState.shouldShowAutomatically
+            var showExitConfirmation by remember { mutableStateOf(false) }
             LaunchedEffect(chatStationId) {
                 val stationId = chatStationId?.toSupportedStationIdOrNull() ?: return@LaunchedEffect
-                viewModel.selectStation(stationId)
-                viewModel.selectDestination(MainDestination.Chat)
+                // Only the chat changes: the selected station and whatever is playing are left as they are.
+                viewModel.openStationChat(stationId)
+                manualGuideOpen = false
+                showExitConfirmation = false
                 requestedChatStationId.value = null
+            }
+            val shortcutOpened = stationShortcutOpened.collectAsStateWithLifecycle().value
+            LaunchedEffect(shortcutOpened) {
+                if (!shortcutOpened) return@LaunchedEffect
+                viewModel.showSelectedStationChat()
+                stationShortcutOpened.value = false
             }
             val reportEmailDraft = state.abuseReport.emailDraft
             LaunchedEffect(reportEmailDraft) {
@@ -218,8 +234,12 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            // Re-read on every return: the permission dialog and the system settings both pause the activity.
+            var chatNotificationsBlocked by remember { mutableStateOf(false) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                chatNotificationsBlocked = areChatMentionNotificationsBlocked()
+            }
             TwentyFourSevenTheme {
-                var showExitConfirmation by remember { mutableStateOf(false) }
                 val exitGate = remember { DoubleBackExitGate() }
                 BackHandler(enabled = !showExitConfirmation && !showAppGuide) {
                     if (exitGate.registerPress(SystemClock.elapsedRealtime())) {
@@ -292,6 +312,8 @@ class MainActivity : AppCompatActivity() {
                             onReply = viewModel::replyToPrivateMessage,
                             onNewMessage = viewModel::beginPrivateMessage,
                             onSend = viewModel::sendPrivateMessage,
+                            onDraftChange = viewModel::updatePrivateMessageDraft,
+                            onEditAgain = viewModel::editUnsentPrivateMessage,
                             onCancelCompose = viewModel::cancelPrivateMessage,
                         ),
                         albumActions = AlbumActions(
@@ -305,6 +327,7 @@ class MainActivity : AppCompatActivity() {
                             onCloseProfile = viewModel::closeMemberProfile,
                             onOpenMemberFavorites = viewModel::openMemberFavorites,
                             onCloseMemberFavorites = viewModel::closeMemberFavorites,
+                            onLoadMoreMemberFavorites = viewModel::loadMoreMemberFavorites,
                             onOpenHistory = viewModel::openPlayedHistory,
                             onLoadHistory = viewModel::loadPlayedHistory,
                             onCloseHistory = viewModel::closePlayedHistory,
@@ -318,6 +341,7 @@ class MainActivity : AppCompatActivity() {
                             onCloseMembers = viewModel::closeMembers,
                             onRefreshCalendar = viewModel::refreshCalendar,
                             onOpenProfileEditor = viewModel::openProfileEditor,
+                            onProfileDraftChange = viewModel::updateProfileDraft,
                             onSaveProfile = viewModel::saveProfile,
                             onCloseProfileEditor = viewModel::closeProfileEditor,
                             onChangeFavorite = viewModel::changeFavorite,
@@ -332,6 +356,7 @@ class MainActivity : AppCompatActivity() {
                         onRefreshListenerActivity = viewModel::refreshListenerActivity,
                         onSendChatMessage = viewModel::sendChatMessage,
                         onLoadChatEmoticons = viewModel::loadChatEmoticons,
+                        onShowSelectedStationChat = viewModel::showSelectedStationChat,
                         communitySafetyActions = com.codeframe78.twentyfourseven.player.ui.CommunitySafetyActions(
                             onSubmitAgeScreen = viewModel::submitCommunityAgeScreen,
                             onAcceptTerms = viewModel::acceptCommunityTerms,
@@ -345,12 +370,16 @@ class MainActivity : AppCompatActivity() {
                             onDismissReport = viewModel::dismissAbuseReport,
                             onSetChatMentionsEnabled = viewModel::setChatMentionNotificationsEnabled,
                             onSetForegroundChatMentionMonitorEnabled = viewModel::setForegroundChatMentionMonitorEnabled,
-                        ),
+                            areChatNotificationsBlocked = chatNotificationsBlocked,
+                            onOpenNotificationSettings = ::openNotificationSettings,
+                        ).requestingNotificationPermission(::requestNotificationPermissionIfMissing),
+                        onChatDraftChange = viewModel::setChatDraft,
                         onRefreshAuth = viewModel::refreshAuth,
                         onSignIn = viewModel::signIn,
                         onSignOut = viewModel::signOut,
                         onSearchRequests = viewModel::searchRequests,
                         onSuggestRequest = viewModel::suggestRequest,
+                        onLoadMoreRequestResults = viewModel::loadMoreRequestResults,
                         onOpenRequestAlbum = viewModel::openRequestSearchResult,
                         onPrepareRequest = viewModel::prepareSongRequest,
                         onPrepareFavoriteRequest = viewModel::prepareFavoriteRequest,
@@ -394,7 +423,7 @@ class MainActivity : AppCompatActivity() {
                     val automatic = appGuideState.shouldShowAutomatically && !manualGuideOpen
                     AppGuideDialog(
                         stations = state.stations,
-                        selectedStationId = state.selectedStation?.id,
+                        selectedStationId = (state.otherSelectedStation ?: state.selectedStation)?.id,
                         onSelectStation = viewModel::selectStation,
                         onDismiss = {
                             if (automatic) {
@@ -407,6 +436,9 @@ class MainActivity : AppCompatActivity() {
                                 lifecycleScope.launch { container.appGuideRepository.markCurrentVersionComplete() }
                             }
                             manualGuideOpen = false
+                            // The button says so: it starts the station picked above, as Play does.
+                            requestNotificationPermissionIfMissing()
+                            viewModel.play()
                         },
                     )
                 }
@@ -444,7 +476,20 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedChatStationId.value = intent.chatStationId()
-        intent.shortcutStation()?.let(::openShortcutStation)
+        intent.shortcutStation()?.let { request ->
+            stationShortcutOpened.value = true
+            openShortcutStation(request)
+        }
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Open Android settings to allow notifications.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showAudioOutputSwitcher(refreshAudioOutput: () -> Unit) {

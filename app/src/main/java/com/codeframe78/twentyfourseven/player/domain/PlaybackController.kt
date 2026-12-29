@@ -55,6 +55,8 @@ data class SleepTimerState(
 interface PlaybackController {
     val state: StateFlow<PlaybackState>
 
+    /** Returns once [state] reports what the playback service is really doing, which a new controller does not yet. */
+    suspend fun awaitReady() = Unit
     fun selectStation(station: Station)
     fun updateNowPlaying(nowPlaying: NowPlayingState) = Unit
     fun play()

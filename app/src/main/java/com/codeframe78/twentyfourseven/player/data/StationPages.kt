@@ -12,7 +12,33 @@ import java.nio.charset.StandardCharsets
 /** A station answered with a status other than success, such as 403 for a members-only page. */
 internal class StationHttpException(val status: Int) : IOException("Station returned HTTP $status")
 
-internal data class StationPageResponse(val body: String, val uri: URI)
+internal data class StationPageResponse(
+    val body: String,
+    val uri: URI,
+    /** The character set the response declared, when it declared one. */
+    val declaredCharset: Charset? = null,
+)
+
+internal const val STATION_HTTP_FORBIDDEN = 403
+
+/** The stations' home pages were 133,410 to 194,596 characters on December 29, 2026. */
+internal const val STATION_HOME_PAGE_LIMIT = 2_000_000
+
+/**
+ * A members-only page can answer 403 to a visitor, so a 403 alone does not say whether the saved sign-in ended.
+ * The home page does: this ends the session and returns true only when it shows a signed-out visitor. A home page
+ * that cannot be read keeps the session.
+ */
+internal fun StationPages.endSessionIfSignedOut(stationId: StationId, evidence: AuthLoginResultParser): Boolean {
+    val home = try {
+        get(stationId, "/", STATION_HOME_PAGE_LIMIT)
+    } catch (_: IOException) {
+        return false
+    }
+    if (!evidence.showsSignedOutVisitor(home.body, origin(stationId))) return false
+    expireSession(stationId)
+    return true
+}
 
 /** Reads and submits pages on one station's own site with that station's protected session. */
 internal interface StationPages {
@@ -32,6 +58,8 @@ internal interface StationPages {
         fields: List<Pair<String, String>>,
         maxCharacters: Int,
         charset: Charset = StandardCharsets.UTF_8,
+        /** The page the form came from, sent with the station's own origin as a browser would. */
+        referer: String? = null,
     ): StationPageResponse
 }
 
@@ -58,14 +86,16 @@ internal class HttpStationPages(
         fields: List<Pair<String, String>>,
         maxCharacters: Int,
         charset: Charset,
+        referer: String?,
     ): StationPageResponse {
         val encoded = fields.joinToString("&") { (name, value) ->
-            "${URLEncoder.encode(name, charset.name())}=${URLEncoder.encode(value, charset.name())}"
+            "${URLEncoder.encode(name, charset.name())}=" +
+                URLEncoder.encode(numericReferences(value, charset), charset.name())
         }
-        return request(stationId, path, FormBody(encoded.toByteArray(StandardCharsets.US_ASCII), charset), maxCharacters)
+        return request(stationId, path, FormBody(encoded.toByteArray(StandardCharsets.US_ASCII), charset), maxCharacters, referer)
     }
 
-    private fun request(stationId: StationId, path: String, body: FormBody?, maxCharacters: Int): StationPageResponse {
+    private fun request(stationId: StationId, path: String, body: FormBody?, maxCharacters: Int, referer: String? = null): StationPageResponse {
         val origin = origin(stationId)
         val expectedOrigin = URI(origin)
         val cookies = sessions.cookieManager(stationId, origin)
@@ -85,6 +115,10 @@ internal class HttpStationPages(
                     connection.setRequestProperty(name, values.joinToString("; "))
                 }
                 pendingBody?.let { form ->
+                    if (referer != null) {
+                        connection.setRequestProperty("Origin", origin.trimEnd('/'))
+                        connection.setRequestProperty("Referer", expectedOrigin.resolve(referer).toString())
+                    }
                     connection.doOutput = true
                     connection.setRequestProperty(
                         "Content-Type",
@@ -105,9 +139,10 @@ internal class HttpStationPages(
                     return@repeat
                 }
                 if (status !in 200..299) throw StationHttpException(status)
-                val charset = declaredCharset(connection.contentType, StandardCharsets.UTF_8)
+                val declared = declaredCharsetOrNull(connection.contentType)
+                val charset = asBrowsersDo(declared ?: StandardCharsets.UTF_8)
                 val text = connection.inputStream.bufferedReader(charset).use { it.readBounded(maxCharacters) }
-                return StationPageResponse(text, uri)
+                return StationPageResponse(text, uri, declared)
             } finally {
                 connection.disconnect()
             }

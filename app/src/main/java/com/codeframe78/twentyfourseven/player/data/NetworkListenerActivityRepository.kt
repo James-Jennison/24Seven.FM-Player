@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.ListenerActivityLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ListenerActivityRepository
 import com.codeframe78.twentyfourseven.player.domain.ListenerActivityState
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class NetworkListenerActivityRepository(
     private val remote: ListenerActivityRemoteDataSource,
+    private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ListenerActivityRepository {
     private val states = ConcurrentHashMap<StationId, MutableStateFlow<ListenerActivityState>>()
     private val locks = ConcurrentHashMap<StationId, Mutex>()
@@ -21,6 +23,7 @@ internal class NetworkListenerActivityRepository(
         state(stationId).asStateFlow()
 
     override suspend fun refresh(stationId: StationId): Unit = lock(stationId).withLock {
+        val before = state(stationId).value
         update(stationId) { it.copy(status = ListenerActivityLoadStatus.Loading, errorMessage = null) }
         runCatching { remote.load(stationId) }
             .onSuccess { snapshot ->
@@ -34,15 +37,22 @@ internal class NetworkListenerActivityRepository(
                         recentRequests = snapshot.recentRequests,
                         rankTitle = snapshot.rankTitle,
                         queuedRequestWaitSeconds = snapshot.queuedRequestWaitSeconds,
+                        loadedAtElapsedMillis = elapsedRealtimeMillis(),
                     )
                 }
             }
             .onFailure { failure ->
+                if (failure is CancellationException) {
+                    state(stationId).value = before
+                    throw failure
+                }
                 update(stationId) {
                     it.copy(
                         status = ListenerActivityLoadStatus.Error,
                         errorMessage = if (failure is ListenerActivityAuthenticationRequiredException) {
                             "Sign in to this station to load request activity and membership status."
+                        } else if (failure.isStationSideFailure()) {
+                            "The station's request activity page is not responding. This is a problem on the station, not with your account. Try again later."
                         } else {
                             "Request activity could not be loaded right now."
                         },

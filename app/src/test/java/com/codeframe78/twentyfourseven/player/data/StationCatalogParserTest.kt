@@ -214,4 +214,32 @@ class StationCatalogParserTest {
         assertEquals("Abominable - Rupert Gregson-Williams", batches[0].albums[0].title)
         assertEquals(listOf("B000000003"), batches[1].albums.map { it.albumId })
     }
+
+    @Test
+    fun `a day with more than a hundred albums keeps them all and lists the ones without a link`() {
+        val linked = (1..112).joinToString("") { number ->
+            "<tr class=\"news-recent-album\"><td><a href=\"/modules.php?name=Album&amp;asin=A$number\">Album $number</a></td></tr>"
+        }
+        val html = "<table class=\"news-recent-table\"><tr><th><a href=\"#\">November 16, 2026</a></th></tr>$linked" +
+            "<tr class=\"news-recent-album\"><td>Mr.Kitty - 2014 - Time<span class=\"news-recent-contributor\"> Contributed by X</span></td></tr>" +
+            "<tr><th><a href=\"#\">November 9, 2026</a></th></tr><tr><td>No albums recorded for this update.</td></tr></table>"
+
+        val batch = parser.parseRecentlyAdded(html, origin).single()
+
+        assertEquals(113, batch.albums.size)
+        assertEquals("A112", batch.albums[111].albumId)
+        assertEquals("Mr.Kitty - 2014 - Time", batch.albums.last().title)
+        assertEquals(null, batch.albums.last().albumId)
+    }
+
+    @Test
+    fun `the profile form is submitted in the character set its page declares`() {
+        val page = StationCatalogFixtures.profileEditPage()
+
+        assertEquals("UTF-8", parser.parseProfileEditForm(page, origin)!!.charset.name())
+        assertEquals(
+            "windows-1252",
+            parser.parseProfileEditForm(page, origin, Charsets.ISO_8859_1)!!.charset.name(),
+        )
+    }
 }

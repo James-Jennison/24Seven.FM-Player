@@ -1,6 +1,9 @@
 package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,10 +11,82 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.time.LocalDate
 
 class StationExtrasRemoteDataSourceTest {
     private val station = StationId("sst")
+
+    @Test
+    fun `a 403 on Edit profile ends the session only when the home page shows a visitor`() = runTest {
+        fun refusingPages(home: String) = FakeStationPages { _, path, _ ->
+            if (path == "/") home else throw StationHttpException(403)
+        }
+        val visitor = refusingPages("<a href='/modules.php?name=Your_Account&op=new_user'>Register</a>")
+        val member = refusingPages("<a href='/modules.php?name=Your_Account&op=logout'>Logout</a>")
+
+        val signedOut = runCatching { StationExtrasRemoteDataSource(visitor).profileEditForm(station) }.exceptionOrNull()
+        val refused = runCatching { StationExtrasRemoteDataSource(member).profileEditForm(station) }.exceptionOrNull()
+
+        assertTrue(signedOut is FavoritesAuthenticationRequiredException)
+        assertTrue(visitor.expired)
+        assertTrue(refused is StationHttpException)
+        assertFalse(member.expired)
+    }
+
+    @Test
+    fun `a shortened online name is read in full from the member's profile card`() = runTest {
+        val home = "<b><u>Online Now:</u></b><br>" +
+            "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=35407'><font class='nick'>ChuckSchlongDi...</font></a><br>" +
+            "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=9'><font class='nick'>AnotherLongNam...</font></a><br>"
+        val pages = FakeStationPages { _, path, _ ->
+            when {
+                path == "/" -> home
+                path.endsWith("?u=35407") -> "{\"profile\":{\"id\":35407,\"username\":\"ChuckSchlongDinner\"}}"
+                else -> throw StationHttpException(404)
+            }
+        }
+
+        val members = StationExtrasRemoteDataSource(pages).onlineNow(station).members
+
+        assertEquals("ChuckSchlongDinner", members[0].username)
+        assertFalse(members[0].isNameTruncated)
+        // A name that cannot be read in full stays marked, so nothing is opened or addressed with it.
+        assertEquals("AnotherLongNam...", members[1].username)
+        assertTrue(members[1].isNameTruncated)
+    }
+
+    @Test
+    fun `a cancelled online list reads no further profile cards`() = runTest {
+        lateinit var reading: Job
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/") return@FakeStationPages shortenedOnlineNames(5)
+            reading.cancel()
+            throw StationHttpException(404)
+        }
+        reading = launch(start = CoroutineStart.LAZY) { StationExtrasRemoteDataSource(pages).onlineNow(station) }
+
+        reading.join()
+
+        assertEquals(2, pages.requests.size)
+    }
+
+    @Test
+    fun `profile cards that stop answering are not asked for one after another`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/") shortenedOnlineNames(20) else throw SocketTimeoutException()
+        }
+
+        val members = StationExtrasRemoteDataSource(pages).onlineNow(station).members
+
+        assertEquals(3, pages.requests.size)
+        assertEquals(20, members.size)
+        assertTrue(members.all { it.isNameTruncated })
+    }
+
+    private fun shortenedOnlineNames(count: Int) = "<b><u>Online Now:</u></b><br>" + (1..count).joinToString("") {
+        "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=$it'><font class='nick'>LongMemberName$it...</font></a><br>"
+    }
 
     @Test
     fun `history asks for the middle of the two-hour block`() = runTest {
@@ -49,7 +124,7 @@ class StationExtrasRemoteDataSourceTest {
             if (path.startsWith("/modules.php")) favoritesPage(member = "4821") else FAVORITES_LIST
         }
 
-        val tracks = StationExtrasRemoteDataSource(pages).memberFavorites(station, "4821")
+        val tracks = StationExtrasRemoteDataSource(pages).memberFavorites(station, "4821").tracks
 
         assertEquals("Opening", tracks.single().title)
         assertEquals(
@@ -105,6 +180,26 @@ class StationExtrasRemoteDataSourceTest {
         assertTrue(pages.requests.isEmpty())
     }
 
+    @Test
+    fun `a member's list is read a page at a time and keeps the count and the next page`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            if (path.startsWith("/modules.php")) {
+                favoritesPage(member = "4821")
+            } else {
+                """<div class="favorite-result-count">1–50 of 1500 tracks</div>$FAVORITES_LIST""" +
+                    """<a rel="next" href="/modules/Favorites/thelist.php?user2view=4821&amp;page=2">Next</a>"""
+            }
+        }
+        val remote = StationExtrasRemoteDataSource(pages)
+
+        val first = remote.memberFavorites(station, "4821")
+        assertEquals(2, first.nextPage)
+        assertEquals(1500, first.totalTracks)
+
+        remote.memberFavorites(station, "4821", 2)
+        assertEquals("GET /modules/Favorites/thelist.php?user2view=4821&page=2", pages.requests.last())
+    }
+
     private fun favoritesPage(member: String) =
         """<iframe id="thelist" src="/modules/Favorites/thelist.php?user2view=$member"></iframe>"""
 
@@ -147,6 +242,7 @@ class StationExtrasRemoteDataSourceTest {
 
         assertEquals("GET /modules.php?name=Your_Account&op=edituser", pages.requests.first())
         assertEquals("POST /modules.php?name=Your_Account", pages.requests[1])
+        assertEquals(listOf<String?>("/modules.php?name=Your_Account&op=edituser"), pages.referers)
         val posted = pages.posted.single().toMap()
         assertEquals("Pat L.", posted["realname"])
         assertEquals("0", posted["user_allow_viewonline"])

@@ -2,6 +2,7 @@ package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.HistoryTrack
 import com.codeframe78.twentyfourseven.player.domain.QueueLoadStatus
+import com.codeframe78.twentyfourseven.player.domain.QueueState
 import com.codeframe78.twentyfourseven.player.domain.QueueTrack
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.CompletableDeferred
@@ -66,7 +67,7 @@ class PollingQueueRepositoryTest {
         )
 
         repository.refresh(stationId)
-        val states = mutableListOf<com.codeframe78.twentyfourseven.player.domain.QueueState>()
+        val states = mutableListOf<QueueState>()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             repository.observeQueue(stationId).collect { states += it }
         }
@@ -98,6 +99,91 @@ class PollingQueueRepositoryTest {
     }
 
     @Test
+    fun `a successful second read never marks the shown rows stale`() = runTest {
+        val remote = FakeRemote()
+        val repository = PollingQueueRepository(remote = remote, elapsedRealtimeMillis = { testScheduler.currentTime })
+        val states = mutableListOf<QueueState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observeQueue(stationId).collect { states += it }
+        }
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        remote.fetchGate = gate
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, remote.calls)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(states.none { it.isStale })
+    }
+
+    @Test
+    fun `a queue read elsewhere is shown without another read`() = runTest {
+        val remote = FakeRemote()
+        val repository = PollingQueueRepository(remote = remote, elapsedRealtimeMillis = { testScheduler.currentTime })
+        val states = mutableListOf<QueueState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observeQueue(stationId).collect { states += it }
+        }
+        runCurrent()
+        advanceTimeBy(30_000)
+
+        repository.publish(
+            stationId,
+            QueuePayload(upcoming = (1..40).map { QueueTrack(it, "Requested $it") }, recentlyPlayed = emptyList()),
+        )
+        repository.refresh(stationId)
+        runCurrent()
+
+        assertEquals(1, remote.calls)
+        assertEquals(30, states.last().upcoming.size)
+        assertEquals("Requested 1", states.last().upcoming.first().displayTitle)
+
+        // The poll resumes a minute after that read, not a whole missed cycle later.
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, remote.calls)
+    }
+
+    @Test
+    fun `a listener's early refresh is announced and then read when allowed`() = runTest {
+        val remote = FakeRemote(failure = IllegalStateException("offline"))
+        val repository = PollingQueueRepository(remote = remote, elapsedRealtimeMillis = { testScheduler.currentTime })
+        repository.refresh(stationId)
+        remote.failure = null
+        advanceTimeBy(20_000)
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repository.refreshWhenAllowed(stationId) }
+        assertEquals(PollingQueueRepository.WAITING_NOTICE, repository.currentQueue(stationId).notice)
+        assertEquals(1, remote.calls)
+
+        advanceTimeBy(40_000)
+        runCurrent()
+
+        assertEquals(2, remote.calls)
+        assertEquals(QueueLoadStatus.Ready, repository.currentQueue(stationId).status)
+        assertEquals(null, repository.currentQueue(stationId).notice)
+    }
+
+    @Test
+    fun `an early refresh that is given up takes its announcement with it`() = runTest {
+        val repository = PollingQueueRepository(remote = FakeRemote(), elapsedRealtimeMillis = { testScheduler.currentTime })
+        repository.refresh(stationId)
+        val waiting = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.refreshWhenAllowed(stationId)
+        }
+        assertEquals(PollingQueueRepository.WAITING_NOTICE, repository.currentQueue(stationId).notice)
+
+        waiting.cancel()
+        runCurrent()
+
+        assertEquals(null, repository.currentQueue(stationId).notice)
+        assertEquals("Upcoming", repository.currentQueue(stationId).upcoming.single().displayTitle)
+    }
+
+    @Test
     fun `read that outlives its observer still reaches the next observer without an error`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val remote = FakeRemote(fetchGate = gate)
@@ -126,7 +212,7 @@ class PollingQueueRepositoryTest {
 
     private class FakeRemote(
         var failure: Throwable? = null,
-        private val fetchGate: CompletableDeferred<Unit>? = null,
+        var fetchGate: CompletableDeferred<Unit>? = null,
     ) : QueueRemoteDataSource {
         var calls = 0
 

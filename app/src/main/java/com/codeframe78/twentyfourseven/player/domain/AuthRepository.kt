@@ -2,7 +2,7 @@ package com.codeframe78.twentyfourseven.player.domain
 
 import kotlinx.coroutines.flow.Flow
 
-enum class AuthStatus { Unavailable, LoadingChallenge, SignedOut, SigningIn, SignedIn, Expired, Error }
+enum class AuthStatus { Unavailable, Restoring, LoadingChallenge, SignedOut, SigningIn, SignedIn, Expired, Error }
 
 data class AuthState(
     val stationId: StationId,
@@ -17,6 +17,9 @@ interface AuthRepository {
     fun observeAuth(stationId: StationId): Flow<AuthState>
 
     suspend fun restoreSession(stationId: StationId)
+
+    /** Asks the station whether it still honours a signed-in session; the state becomes Expired when it does not. */
+    suspend fun verifySession(stationId: StationId) = Unit
 
     suspend fun refreshChallenge(stationId: StationId)
 

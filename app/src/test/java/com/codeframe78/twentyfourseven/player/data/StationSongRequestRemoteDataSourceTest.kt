@@ -137,7 +137,7 @@ class StationSongRequestRemoteDataSourceTest {
         }
 
         val results = RequestSearchField.entries.associateWith { field ->
-            remote.search(stationId, "Example", field).single()
+            remote.search(stationId, "Example", field).results.single()
         }
         val artistAlbums = remote.loadArtistAlbums(stationId, "Example Composer")
 
@@ -325,6 +325,46 @@ class StationSongRequestRemoteDataSourceTest {
     }
 
     @Test
+    fun `the request page's standing text is not read as a refusal`() = runTest {
+        val standingText = """
+            <section class="requests-intro"><h1>Request Music</h1>
+              <div class="request-summary">
+                <div class="request-stat"><span>Member Wait</span><strong>20 minutes</strong></div>
+                <div class="request-stat"><span>VIP Wait</span><strong>1 minute</strong></div>
+              </div>
+              <p class="request-note">Request waits depend on queue length</p></section>
+            <section class="requests-guidelines"><ul>
+              <li>Choose an artist and album that are not already in the <a href="/q">queue</a>.</li>
+            </ul></section>
+        """.trimIndent()
+        val remote = StationSongRequestRemoteDataSource(sessionStore = sessionStore()) { uri ->
+            FakeConnection(uri.toURL(), redesignedPage(standingText))
+        }
+
+        val outcome = runCatching { remote.submit(stationId, track(), "") }
+
+        assertEquals("Unrecognized station request confirmation", outcome.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `a later page of results is asked for by its start`() = runTest {
+        val connections = mutableListOf<FakeConnection>()
+        val page = """
+            <div>248 artists in 3 pages: <a href="/modules.php?name=Requests&amp;searchpgstart=1">1</a> <b>2</b>
+              <a href="/modules.php?name=Requests&amp;searchpgstart=193">3</a></div>
+        """.trimIndent()
+        val remote = StationSongRequestRemoteDataSource(sessionStore = sessionStore()) { uri ->
+            FakeConnection(uri.toURL(), page).also(connections::add)
+        }
+
+        val result = remote.search(stationId, "john", RequestSearchField.Artist, start = 97)
+
+        assertTrue(connections.single().url.query.contains("searchpgstart=97&"))
+        assertEquals(248, result.totalResults)
+        assertEquals(193, result.nextStart)
+    }
+
+    @Test
     fun `wait wording outside the header is still a refusal`() = runTest {
         val remote = StationSongRequestRemoteDataSource(sessionStore = sessionStore()) { uri ->
             FakeConnection(uri.toURL(), redesignedPage("<p>Request Wait 12 Minutes</p>"))
@@ -485,6 +525,22 @@ class StationSongRequestRemoteDataSourceTest {
         )
 
         assertEquals(RequestQueueVerification.Queued, verifier.verify(stationId, track()))
+    }
+
+    @Test
+    fun `queue verification hands over the queue it read`() = runTest {
+        val payload = QueuePayload(upcoming = listOf(QueueTrack(1, "Other")), recentlyPlayed = emptyList())
+        val received = mutableListOf<Pair<StationId, QueuePayload>>()
+        val verifier = StationRequestQueueVerifier(
+            remote = object : QueueRemoteDataSource {
+                override suspend fun fetch(stationId: StationId) = payload
+            },
+            onQueueRead = { station, queue -> received += station to queue },
+        )
+
+        verifier.verify(stationId, track())
+
+        assertEquals(listOf(stationId to payload), received)
     }
 
     @Test

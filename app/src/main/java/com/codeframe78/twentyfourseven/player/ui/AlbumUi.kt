@@ -159,7 +159,11 @@ internal fun AlbumDialog(state: MainUiState, actions: AlbumActions) {
                         if (!signedIn) {
                             item {
                                 Text(
-                                    "Sign in to ${station.shortName} from the More tab to request a track.",
+                                    if (state.auth.isCheckingSignIn) {
+                                        CHECKING_SIGN_IN
+                                    } else {
+                                        "Sign in to ${station.shortName} from the More tab to request a track."
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

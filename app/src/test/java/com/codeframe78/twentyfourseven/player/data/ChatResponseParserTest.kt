@@ -2,10 +2,12 @@ package com.codeframe78.twentyfourseven.player.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.codeframe78.twentyfourseven.player.domain.ChatMessagePart
 import com.codeframe78.twentyfourseven.player.domain.ChatRole
+import java.io.IOException
 
 class ChatResponseParserTest {
     private val parser = ChatResponseParser()
@@ -74,17 +76,35 @@ class ChatResponseParserTest {
             "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php",
         )
 
-        assertEquals("heart 👀", result.single().messageText)
+        // The untrusted picture is never loaded, but its words stay in the message.
+        assertEquals("heart 👀 tracker", result.single().messageText)
         assertEquals(
             listOf(
                 ChatMessagePart.Emoticon(
                     "heart",
                     "https://streamingsoundtracks.com/modules/ClearChat/common/smilies/default/heart.gif",
                 ),
-                ChatMessagePart.Text(" 👀"),
+                ChatMessagePart.Text(" 👀 tracker"),
             ),
             result.single().parts,
         )
+    }
+
+    @Test
+    fun `shows station icon smileys and nothing else from the icon folder`() {
+        val result = parser.parse(
+            """
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say"><img src="/images/favicons/sst.ico" alt="-stationsst-" width="20" height="20"></span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say"><img src="/images/favicons/../secret.ico" alt="-x-"> <img src="/images/favicons/sst.png" alt="-y-"></span></div>
+            """.trimIndent(),
+            "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php",
+        )
+
+        assertEquals(
+            listOf(ChatMessagePart.Emoticon("-stationsst-", "https://streamingsoundtracks.com/images/favicons/sst.ico")),
+            result[0].parts,
+        )
+        assertEquals(listOf(ChatMessagePart.Text("-x- -y-")), result[1].parts)
     }
 
     @Test
@@ -123,6 +143,26 @@ class ChatResponseParserTest {
             message.parts,
         )
         assertEquals(2.25f, message.parts.filterIsInstance<ChatMessagePart.Emoticon>().first().aspectRatio)
+    }
+
+    @Test
+    fun `the typed horns alias is confirmed however the station shows it`() {
+        val horns = """<img src="/modules/ClearChat/common/station-smilies/assets/hands/clean-skeleton-horns.svg" alt="m/">"""
+        val rows = parser.parse(
+            """
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">rock $horns</span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">$horns</span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">rock \m/</span></div>
+            """.trimIndent(),
+            "https://death.fm/modules/ClearChat/block-files/view.php",
+        )
+
+        assertTrue(rows[0].confirmsSubmission("rock \\m/"))
+        assertTrue(rows[1].confirmsSubmission("\\m/"))
+        assertTrue(rows[1].confirmsSubmission("-handr-"))
+        assertTrue(rows[2].confirmsSubmission("rock \\m/"))
+        assertFalse(rows[1].confirmsSubmission("other \\m/"))
+        assertFalse(rows[1].confirmsSubmission("-smile-"))
     }
 
     @Test
@@ -188,6 +228,17 @@ class ChatResponseParserTest {
 
         assertEquals("hi there friend", shown)
         assertEquals(shown, submitted.toSubmittedChatVisibleText())
+    }
+
+    @Test
+    fun `a page that is not the chat page is a failed read, not an empty chat`() {
+        val url = "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php"
+
+        assertThrows(IOException::class.java) {
+            parser.parse("<html><head><title>Site maintenance</title></head><body>Back soon</body></html>", url)
+        }
+        assertTrue(parser.parse("<html><head><title>ClearChat View</title></head><body></body></html>", url).isEmpty())
+        assertTrue(parser.parse("<body class=\"station-sst view\"></body>", url).isEmpty())
     }
 
     @Test

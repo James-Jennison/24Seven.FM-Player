@@ -1,5 +1,7 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -60,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,6 +88,7 @@ import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
 import com.codeframe78.twentyfourseven.player.domain.MemberProfileStatus
+import com.codeframe78.twentyfourseven.player.domain.loadFailureText
 import com.codeframe78.twentyfourseven.player.domain.PLAYED_HISTORY_ARCHIVE_DAYS
 import com.codeframe78.twentyfourseven.player.domain.PLAYED_HISTORY_BLOCK_HOURS
 import com.codeframe78.twentyfourseven.player.domain.PlayedHistoryEntry
@@ -122,6 +127,7 @@ internal data class StationExtrasActions(
     val onCloseMembers: () -> Unit = {},
     val onRefreshCalendar: () -> Unit = {},
     val onOpenProfileEditor: () -> Unit = {},
+    val onProfileDraftChange: (EditableProfile) -> Unit = {},
     val onSaveProfile: (EditableProfile) -> Unit = {},
     val onCloseProfileEditor: () -> Unit = {},
     /** Moves or removes one of the signed-in member's own favorites. */
@@ -131,6 +137,7 @@ internal data class StationExtrasActions(
     val onLoadMoreFavorites: () -> Unit = {},
     /** Shows only the favorites that can be requested now, or all of them again. */
     val onSetFavoritesRequestableOnly: (Boolean) -> Unit = {},
+    val onLoadMoreMemberFavorites: () -> Unit = {},
 )
 
 /** Lets any screen open the history archive or news without threading callbacks through every layout. */
@@ -189,6 +196,7 @@ internal fun MemberProfileDialog(state: MainUiState, actions: StationExtrasActio
                         stationName = station.shortName,
                         showsFavorites = station.capabilities.supportsMemberFavorites && it.memberNumber != null,
                         signedIn = signedIn,
+                        checkingSignIn = state.auth.isCheckingSignIn,
                         onOpenFavorites = actions.onOpenMemberFavorites,
                         onMessage = if (offersMessage) {
                             {
@@ -202,7 +210,7 @@ internal fun MemberProfileDialog(state: MainUiState, actions: StationExtrasActio
                         onOpenLink = actions.onOpenLink,
                     )
                 }
-                else -> Text("This profile could not be loaded right now.", color = MaterialTheme.colorScheme.error)
+                else -> Text(loadFailureText("This profile could not be loaded right now.", "profile page", card.stationSide), color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = { TextButton(onClick = actions.onCloseProfile) { Text("Close") } },
@@ -292,12 +300,14 @@ private fun MemberProfileBody(
     stationName: String,
     showsFavorites: Boolean,
     signedIn: Boolean,
+    checkingSignIn: Boolean,
     onOpenFavorites: () -> Unit,
     onMessage: (() -> Unit)?,
     canMessage: Boolean,
     onOpenLink: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // A short window or large text must still reach the badges and the favorites button.
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // The card's contact links, as the station lists them: private message, email, website.
         val emailPage = profile.emailPageUrl
         val website = profile.websiteUrl
@@ -337,8 +347,11 @@ private fun MemberProfileBody(
             }
             if (onMessage != null && !canMessage) {
                 Text(
-                    if (signedIn) "Turn on community content in More to send private messages."
-                    else "Sign in to $stationName to send a private message.",
+                    when {
+                        signedIn -> "Turn on community content in More to send private messages."
+                        checkingSignIn -> CHECKING_SIGN_IN
+                        else -> "Sign in to $stationName to send a private message."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -390,7 +403,8 @@ private fun MemberProfileBody(
             }
             if (showsFavorites && !signedIn) {
                 Text(
-                    "Sign in to $stationName to see ${profile.username}'s favorites.",
+                    if (checkingSignIn) CHECKING_SIGN_IN
+                    else "Sign in to $stationName to see ${profile.username}'s favorites.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -468,11 +482,13 @@ internal fun MemberFavoritesDialog(
                                 label = { Text("Filter favorites") },
                                 supportingText = {
                                     Text(
-                                        if (filter.isBlank()) {
-                                            "${visibleTracks.size} tracks"
-                                        } else {
-                                            "${visibleTracks.size} of ${favorites.tracks.size} tracks"
-                                        },
+                                        favoriteCountLabel(
+                                            shown = visibleTracks.size,
+                                            loaded = favorites.tracks.size,
+                                            total = favorites.totalTracks,
+                                            filtered = filter.isNotBlank(),
+                                            hasMore = favorites.nextPage != null,
+                                        ),
                                     )
                                 },
                                 singleLine = true,
@@ -482,15 +498,20 @@ internal fun MemberFavoritesDialog(
                         if (visibleTracks.isEmpty()) {
                             item {
                                 Text(
-                                    if (filter.isBlank()) "This list has no tracks." else "No favorites match this filter.",
+                                    when {
+                                        filter.isBlank() -> "This list has no tracks."
+                                        favorites.nextPage != null -> "No favorites loaded so far match this filter."
+                                        else -> "No favorites match this filter."
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        items(
+                        itemsIndexed(
                             items = visibleTracks,
-                            key = { track -> "${track.position}-${track.requestTrack?.songId ?: track.title}" },
-                        ) { track ->
+                            // The place in the list keeps keys apart even when a shifted page repeats a row.
+                            key = { index, track -> "$index-${track.songId ?: track.title}" },
+                        ) { _, track ->
                             FavoriteTrackCard(
                                 track = track,
                                 canRequest = station.capabilities.supportsRequests &&
@@ -499,13 +520,28 @@ internal fun MemberFavoritesDialog(
                                 coverUrl = favoriteCoverUrl(station, track.albumId),
                             )
                         }
+                        if (favorites.nextPage != null) {
+                            item {
+                                if (favorites.moreFailed) MoreFailedNotice()
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (favorites.loadingMore) {
+                                        CircularProgressIndicator(Modifier.size(28.dp))
+                                    } else {
+                                        TextButton(
+                                            onClick = actions.onLoadMoreMemberFavorites,
+                                            modifier = Modifier.testTag("member_favorites_more"),
+                                        ) { Text("Show the next 50") }
+                                    }
+                                }
+                            }
+                        }
                     }
                     else -> Column(
                         Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text("This list could not be loaded right now.", color = MaterialTheme.colorScheme.error)
+                        Text(loadFailureText("This list could not be loaded right now.", "favorites page", favorites.stationSide), color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = actions.onOpenMemberFavorites) { Text("Try again") }
                     }
                 }
@@ -619,7 +655,7 @@ private fun PlayedHistoryList(history: PlayedHistoryState, onRetry: () -> Unit) 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("The history could not be loaded right now.", color = MaterialTheme.colorScheme.error)
+            Text(loadFailureText("The history could not be loaded right now.", "history page", history.stationSide), color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onRetry) { Text("Try again") }
         }
         history.entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -757,7 +793,7 @@ internal fun StationNewsSection(state: MainUiState, actions: StationExtrasAction
         when {
             news.stories.isEmpty() && news.status == StationNewsStatus.Error -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${station.shortName} news could not be loaded right now.",
+                    loadFailureText("${station.shortName} news could not be loaded right now.", "news page", news.stationSide),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
@@ -773,7 +809,8 @@ internal fun StationNewsSection(state: MainUiState, actions: StationExtrasAction
                 Text("Loading news…")
             }
             else -> {
-                news.stories.forEach { story -> StationNewsCard(story) }
+                // Stations number their stories alike, so each card's saved state is kept per station.
+                news.stories.forEach { story -> key(station.id.value) { key(story.id) { StationNewsCard(story) } } }
                 IconButton(
                     onClick = actions.onRefreshNews,
                     enabled = news.status != StationNewsStatus.Loading,

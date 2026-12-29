@@ -75,6 +75,35 @@ class StationAuthSessionCoordinatorTest {
         assertEquals(listOf("session=refreshed"), manager.get(URI(origin), emptyMap())["Cookie"])
     }
 
+    @Test
+    fun `expiring a station with no saved sign-in keeps the cookies of an open sign-in form`() = runTest {
+        val station = StationId("sst")
+        val origin = "https://streamingsoundtracks.com/"
+        val coordinator = StationAuthSessionCoordinator(InMemoryAuthSessionStore())
+        val manager = coordinator.cookieManager(station, origin)
+        manager.cookieStore.add(URI(origin), sessionCookie("anti-spam"))
+
+        coordinator.expire(station)
+
+        assertSame(manager, coordinator.cookieManager(station, origin))
+        assertEquals("anti-spam", manager.cookieStore.cookies.single().value)
+        assertEquals(ProtectedSessionValidity.Unknown, coordinator.observeValidity(station).first())
+    }
+
+    @Test
+    fun `expiring a saved sign-in ends it`() = runTest {
+        val station = StationId("sst")
+        val store = InMemoryAuthSessionStore().apply {
+            save(station, "streamingsoundtracks.com", listOf(sessionCookie("saved")), "Listener")
+        }
+        val coordinator = StationAuthSessionCoordinator(store)
+
+        coordinator.expire(station)
+
+        assertNull(store.loadDisplayName(station))
+        assertEquals(ProtectedSessionValidity.Expired, coordinator.observeValidity(station).first())
+    }
+
     private fun sessionCookie(value: String) = HttpCookie("session", value).apply {
         domain = "streamingsoundtracks.com"
         path = "/"

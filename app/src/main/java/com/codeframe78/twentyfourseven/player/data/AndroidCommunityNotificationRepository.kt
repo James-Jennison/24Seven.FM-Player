@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import com.codeframe78.twentyfourseven.player.MainActivity
@@ -16,6 +17,8 @@ import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.ChatMentionTracker
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationState
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStop
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
 import com.codeframe78.twentyfourseven.player.domain.toSupportedStationIdOrNull
@@ -24,13 +27,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class AndroidCommunityNotificationRepository internal constructor(
-    context: Context,
-    private val notifier: ChatMentionNotifier = AndroidChatMentionNotifier(context.applicationContext),
-    preferencesName: String = PREFERENCES_NAME,
-    private val monitorController: ForegroundChatMonitorController =
-        AndroidForegroundChatMonitorController(context.applicationContext),
+    private val preferences: SharedPreferences,
+    private val notifier: ChatMentionNotifier,
+    private val monitorController: ForegroundChatMonitorController,
+    private val notificationsBlocked: () -> Boolean = { false },
 ) : CommunityNotificationRepository {
-    private val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+    internal constructor(
+        context: Context,
+        notifier: ChatMentionNotifier = AndroidChatMentionNotifier(context.applicationContext),
+        preferencesName: String = PREFERENCES_NAME,
+        monitorController: ForegroundChatMonitorController =
+            AndroidForegroundChatMonitorController(context.applicationContext),
+    ) : this(
+        context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE),
+        notifier,
+        monitorController,
+        { context.applicationContext.areChatMentionNotificationsBlocked() },
+    )
+
     private val settings = MutableStateFlow(readSettings())
     private val trackers = mutableMapOf<StationId, ChatMentionTracker>()
 
@@ -43,9 +57,10 @@ class AndroidCommunityNotificationRepository internal constructor(
         }
         val stopMonitor = !enabled && settings.value.foregroundMonitorStationId == canonicalStationId
         writeSettings(
-            CommunityNotificationState(
+            settings.value.copy(
                 chatMentionStationIds = updatedIds,
                 foregroundMonitorStationId = if (stopMonitor) null else settings.value.foregroundMonitorStationId,
+                monitorStop = settings.value.monitorStop?.takeUnless { !enabled && it.stationId == canonicalStationId },
             ),
         )
         if (stopMonitor) monitorController.stop(canonicalStationId)
@@ -55,14 +70,37 @@ class AndroidCommunityNotificationRepository internal constructor(
     override suspend fun setForegroundChatMonitorEnabled(stationId: StationId, enabled: Boolean) {
         val canonicalStationId = stationId.canonicalized()
         if (enabled) {
-            writeSettings(settings.value.copy(foregroundMonitorStationId = canonicalStationId))
+            writeSettings(settings.value.copy(foregroundMonitorStationId = canonicalStationId, monitorStop = null))
             if (!monitorController.start(canonicalStationId)) {
-                writeSettings(settings.value.copy(foregroundMonitorStationId = null))
+                stopForegroundChatMonitor(canonicalStationId, ForegroundMonitorStopReason.NotStarted)
             }
         } else if (settings.value.foregroundMonitorStationId == canonicalStationId) {
             writeSettings(settings.value.copy(foregroundMonitorStationId = null))
             monitorController.stop(canonicalStationId)
         }
+    }
+
+    override suspend fun stopForegroundChatMonitor(stationId: StationId, reason: ForegroundMonitorStopReason) {
+        val canonicalStationId = stationId.canonicalized()
+        if (settings.value.foregroundMonitorStationId != canonicalStationId) return
+        writeSettings(
+            settings.value.copy(
+                foregroundMonitorStationId = null,
+                monitorStop = ForegroundMonitorStop(reason, canonicalStationId),
+            ),
+        )
+        monitorController.stop(canonicalStationId)
+    }
+
+    override suspend fun reconcileForegroundChatMonitor() {
+        val monitored = settings.value.foregroundMonitorStationId ?: return
+        if (monitorController.isRunning()) return
+        if (notificationsBlocked()) {
+            stopForegroundChatMonitor(monitored, ForegroundMonitorStopReason.NotificationsBlocked)
+            return
+        }
+        // Android may refuse a start from the background. The setting stays on and the next chance tries again.
+        monitorController.start(monitored)
     }
 
     override fun processChatSnapshot(snapshot: ChatMentionSnapshot) {
@@ -78,9 +116,21 @@ class AndroidCommunityNotificationRepository internal constructor(
         val stationIds = preferences.getStringSet(KEY_CHAT_MENTION_STATIONS, emptySet()).orEmpty()
             .mapNotNull(String::toSupportedStationIdOrNull)
             .toSet()
-        val monitoredStation = preferences.getString(KEY_FOREGROUND_MONITOR_STATION, null)
-            ?.toSupportedStationIdOrNull()
-        val state = CommunityNotificationState(stationIds, monitoredStation)
+        val storedStation = preferences.getString(KEY_FOREGROUND_MONITOR_STATION, null)
+        val monitoredStation = storedStation?.toSupportedStationIdOrNull()
+        val stop = if (storedStation != null && monitoredStation == null) {
+            ForegroundMonitorStop(ForegroundMonitorStopReason.StationUnavailable, null)
+        } else {
+            preferences.getString(KEY_MONITOR_STOP_REASON, null)
+                ?.let { stored -> ForegroundMonitorStopReason.entries.firstOrNull { it.name == stored } }
+                ?.let { reason ->
+                    ForegroundMonitorStop(
+                        reason,
+                        preferences.getString(KEY_MONITOR_STOP_STATION, null)?.toSupportedStationIdOrNull(),
+                    )
+                }
+        }
+        val state = CommunityNotificationState(stationIds, monitoredStation, stop)
         writePreferences(state)
         return state
     }
@@ -94,21 +144,41 @@ class AndroidCommunityNotificationRepository internal constructor(
         preferences.edit()
             .putStringSet(KEY_CHAT_MENTION_STATIONS, updated.chatMentionStationIds.map { it.value }.toSet())
             .putString(KEY_FOREGROUND_MONITOR_STATION, updated.foregroundMonitorStationId?.value)
+            .putString(KEY_MONITOR_STOP_REASON, updated.monitorStop?.reason?.name)
+            .putString(KEY_MONITOR_STOP_STATION, updated.monitorStop?.stationId?.value)
             .apply()
     }
 
     internal companion object {
         const val EXTRA_CHAT_STATION_ID = "community_chat_station_id"
+        const val CHAT_MENTION_CHANNEL_ID = "community_chat_mentions"
         private const val PREFERENCES_NAME = "community_notifications"
         private const val KEY_CHAT_MENTION_STATIONS = "chat_mention_stations"
         private const val KEY_FOREGROUND_MONITOR_STATION = "foreground_monitor_station"
+        private const val KEY_MONITOR_STOP_REASON = "foreground_monitor_stop_reason"
+        private const val KEY_MONITOR_STOP_STATION = "foreground_monitor_stop_station"
     }
+}
+
+/** Whether Android would drop a Chat mention notification: all of the app's, or this channel's, are off. */
+internal fun chatMentionNotificationsBlocked(appNotificationsEnabled: Boolean, channelImportance: Int?): Boolean =
+    !appNotificationsEnabled || channelImportance == NotificationManager.IMPORTANCE_NONE
+
+internal fun Context.areChatMentionNotificationsBlocked(): Boolean {
+    val manager = getSystemService(NotificationManager::class.java)
+    return chatMentionNotificationsBlocked(
+        manager.areNotificationsEnabled(),
+        manager.getNotificationChannel(AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID)?.importance,
+    )
 }
 
 internal interface ForegroundChatMonitorController {
     fun start(stationId: StationId): Boolean
 
     fun stop(stationId: StationId)
+
+    /** Whether the monitor service is running, or has just been asked to start, in this process. */
+    fun isRunning(): Boolean
 }
 
 private class AndroidForegroundChatMonitorController(
@@ -116,7 +186,9 @@ private class AndroidForegroundChatMonitorController(
 ) : ForegroundChatMonitorController {
     override fun start(stationId: StationId): Boolean = runCatching {
         context.startForegroundService(ChatMentionMonitorService.startIntent(context, stationId))
-    }.isSuccess
+    }.isSuccess.also { started -> if (started) ChatMentionMonitorService.isRunning = true }
+
+    override fun isRunning(): Boolean = ChatMentionMonitorService.isRunning
 
     override fun stop(stationId: StationId) {
         context.stopService(ChatMentionMonitorService.stopIntent(context, stationId))
@@ -148,7 +220,7 @@ private class AndroidChatMentionNotifier(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = Notification.Builder(context, CHANNEL_ID)
+        val notification = Notification.Builder(context, AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID)
             .setSmallIcon(R.drawable.app_icon_monochrome)
             .setContentTitle("${event.stationName} Chat mention")
             .setContentText("${event.authorDisplayName} mentioned you in Chat.")
@@ -163,7 +235,7 @@ private class AndroidChatMentionNotifier(
     private fun ensureChannel() {
         manager.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_ID,
+                AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID,
                 "Chat mentions",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
@@ -171,9 +243,5 @@ private class AndroidChatMentionNotifier(
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
-    }
-
-    private companion object {
-        const val CHANNEL_ID = "community_chat_mentions"
     }
 }

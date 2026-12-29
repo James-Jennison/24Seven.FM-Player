@@ -12,6 +12,7 @@ release bundle dependency metadata.
   Media 1.7.0, Media3 1.10.1, MediaRouter 1.8.1, Window 1.5.0, and their
   AndroidX transitive modules
 - Accompanist Drawable Painter 0.37.3
+- AndroidSVG 1.4
 - Coil 3.4.0
 - Firebase Encoders 17.0.0, with its JSON 18.0.0 and Protobuf 16.0.0 encoders
 - Google Data Transport API 3.0.0, runtime 3.1.3, and CCT backend 3.1.3
@@ -32,6 +33,7 @@ Project sources:
 - <https://android.googlesource.com/platform/frameworks/support/>
 - <https://github.com/androidx/media>
 - <https://github.com/google/accompanist>
+- <https://github.com/BigBadaboom/androidsvg>
 - <https://github.com/coil-kt/coil>
 - <https://github.com/firebase/firebase-android-sdk>
 - <https://github.com/google/guava>

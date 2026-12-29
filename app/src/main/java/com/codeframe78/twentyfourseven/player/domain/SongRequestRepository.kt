@@ -92,15 +92,30 @@ data class SongRequestState(
     val transactionBlocks: List<RequestTransactionBlock> = emptyList(),
     val notice: String? = null,
     val errorMessage: String? = null,
-)
+    /** True when [notice] or [errorMessage] is about searching or browsing, not about a request. */
+    val browseMessage: Boolean = false,
+    /** How many matches the station reports for the current search, when its results run over several pages. */
+    val searchTotal: Int? = null,
+    /** Where the next page of the current search starts, or null when every result is shown. */
+    val nextSearchStart: Int? = null,
+) {
+    /** The outcome of a request attempt, which is the only thing announced over the screen. */
+    val requestResultMessage: String? get() = if (browseMessage) null else errorMessage ?: notice
+}
 
 interface SongRequestRepository {
     fun observeRequests(stationId: StationId): Flow<SongRequestState>
     suspend fun search(stationId: StationId, query: String, field: RequestSearchField)
+    /** Adds the next page of the current search's results. */
+    suspend fun loadMoreResults(stationId: StationId)
     suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode)
     suspend fun openSearchResult(stationId: StationId, target: RequestSearchTarget)
     suspend fun prepareRequest(stationId: StationId, songId: String, accountDisplayName: String)
     suspend fun prepareRequest(stationId: StationId, track: RequestableTrack, accountDisplayName: String)
+    /**
+     * Drops the pending confirmation and dismisses any message. It never waits for station work, and does nothing
+     * while a request is being sent, because that request can no longer be cancelled.
+     */
     suspend fun cancelRequest(stationId: StationId)
     /** Clears pending state and in-memory request-result blocks for one station session. */
     suspend fun clear(stationId: StationId)

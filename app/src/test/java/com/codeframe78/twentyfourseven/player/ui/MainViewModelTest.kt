@@ -1,8 +1,22 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import kotlinx.coroutines.flow.flowOf
+import com.codeframe78.twentyfourseven.player.domain.UnavailableStationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.StationExtrasState
+import com.codeframe78.twentyfourseven.player.domain.StationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.OnlineMember
+import com.codeframe78.twentyfourseven.player.domain.MembersStatus
+import com.codeframe78.twentyfourseven.player.domain.MembersState
+import com.codeframe78.twentyfourseven.player.domain.MemberSummary
+import com.codeframe78.twentyfourseven.player.domain.AlbumReviewsStatus
+import com.codeframe78.twentyfourseven.player.domain.AlbumReviewsState
+import com.codeframe78.twentyfourseven.player.domain.AlbumReview
 import com.codeframe78.twentyfourseven.player.data.BootstrapStationRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryStationPreferencesRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryCommunitySafetyRepository
+import com.codeframe78.twentyfourseven.player.data.NetworkSongRequestRepository
+import com.codeframe78.twentyfourseven.player.data.RequestSearchPage
+import com.codeframe78.twentyfourseven.player.data.SongRequestRemoteDataSource
 import com.codeframe78.twentyfourseven.player.data.UnavailableAuthRepository
 import com.codeframe78.twentyfourseven.player.data.UnavailableChatRepository
 import com.codeframe78.twentyfourseven.player.data.UnavailableSongRequestRepository
@@ -11,6 +25,18 @@ import com.codeframe78.twentyfourseven.player.data.UnavailableListenerActivityRe
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.ChatState
+import com.codeframe78.twentyfourseven.player.domain.SentChatMessage
+import androidx.lifecycle.SavedStateHandle
+import com.codeframe78.twentyfourseven.player.data.ExtrasRemoteDataSource
+import com.codeframe78.twentyfourseven.player.data.FavoriteTracksPage
+import com.codeframe78.twentyfourseven.player.data.NetworkStationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.EditableProfile
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberListSort
+import java.time.LocalDate
+import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationState
@@ -31,6 +57,11 @@ import com.codeframe78.twentyfourseven.player.domain.QueueRepository
 import com.codeframe78.twentyfourseven.player.domain.QueueState
 import com.codeframe78.twentyfourseven.player.domain.QueueTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionState
+import com.codeframe78.twentyfourseven.player.domain.UnavailableTrackActionsRepository
+import com.codeframe78.twentyfourseven.player.domain.TrackActionsState
+import com.codeframe78.twentyfourseven.player.domain.TrackActionsRepository
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksRepository
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
@@ -52,6 +83,7 @@ import com.codeframe78.twentyfourseven.player.domain.RequestSearchTarget
 import com.codeframe78.twentyfourseven.player.domain.RequestSuggestionMode
 import com.codeframe78.twentyfourseven.player.domain.SongRequestRepository
 import com.codeframe78.twentyfourseven.player.domain.SongRequestState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -70,6 +102,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -467,7 +500,7 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         assertEquals(stationId, queue.refreshedStation)
-        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+        assertEquals(listOf(stationId), activity.refreshedStations)
         assertEquals(stationId, requests.confirmedStation)
         assertEquals("One request", requests.confirmedMessage)
         assertEquals(AuthStatus.SignedIn, requests.confirmedContext?.auth?.status)
@@ -559,6 +592,63 @@ class MainViewModelTest {
         viewModel.selectDestination(MainDestination.Player)
         advanceUntilIdle()
         assertEquals(0, chat.activeObservations)
+    }
+
+    @Test
+    fun `chat draft stays across screens until the station shows the message`() = runTest(dispatcher) {
+        val chat = FakeChatRepository()
+        val savedState = SavedStateHandle()
+        fun viewModel() = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            chat,
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            savedState = savedState,
+        )
+        val viewModel = viewModel()
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+
+        viewModel.setChatDraft(StationId("sst"), "Half typed")
+        viewModel.selectDestination(MainDestination.Player)
+        viewModel.selectStation(StationId("afm"))
+        advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.chatDraft)
+        viewModel.selectStation(StationId("sst"))
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
+
+        // A send the station has not shown leaves the text where it is.
+        viewModel.sendChatMessage("Half typed")
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
+
+        // A recreated screen starts from the saved text.
+        val recreated = viewModel()
+        backgroundScope.launch { recreated.uiState.collect() }
+        advanceUntilIdle()
+        assertEquals("Half typed", recreated.uiState.value.chatDraft)
+
+        chat.emit(
+            ChatState(StationId("sst"), ChatLoadStatus.Ready, lastSent = SentChatMessage(1, "Half typed")),
+        )
+        advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.chatDraft)
+
+        // Each send clears once: the same words typed again stay.
+        viewModel.setChatDraft(StationId("sst"), "Half typed")
+        viewModel.selectDestination(MainDestination.Player)
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
     }
 
     @Test
@@ -880,6 +970,393 @@ class MainViewModelTest {
         assertEquals(MainDestination.Queue, viewModel.uiState.value.destination)
     }
 
+    @Test
+    fun `returning to More reads request activity again once it has aged`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        var now = 100_000L
+        val auth = FakeAuthRepository().apply { emit(AuthState(stationId, AuthStatus.SignedIn, "Listener")) }
+        val activity = FakeListenerActivityRepository().apply {
+            emit(ListenerActivityState(stationId, ListenerActivityLoadStatus.Ready, loadedAtElapsedMillis = now))
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            activity,
+            enabledSafetyRepository(),
+            elapsedRealtimeMillis = { now },
+        )
+
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+
+        now += 60_000L
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(listOf(stationId), activity.refreshedStations)
+    }
+
+    @Test
+    fun `switching station does not wait for a search in flight`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val remote = object : SongRequestRemoteDataSource {
+            override suspend fun search(
+                stationId: StationId,
+                query: String,
+                field: RequestSearchField,
+                start: Int,
+            ): RequestSearchPage {
+                gate.await()
+                return RequestSearchPage(emptyList())
+            }
+
+            override suspend fun loadArtistAlbums(stationId: StationId, artistName: String) = error("unused")
+            override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode) = error("unused")
+            override suspend fun loadAlbum(stationId: StationId, albumId: String) = error("unused")
+            override suspend fun submit(stationId: StationId, track: RequestableTrack, message: String) = error("unused")
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            UnavailableChatRepository(),
+            NetworkSongRequestRepository(remote),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+        viewModel.searchRequests("Example", RequestSearchField.Title)
+        runCurrent()
+
+        viewModel.selectStation(StationId("afm"))
+        runCurrent()
+
+        assertEquals(StationId("afm"), viewModel.uiState.value.selectedStation?.id)
+        gate.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `reviews and member lists follow blocks and community access, and a request closes them`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        fun member(name: String) = MemberSummary(name, null, null, null, null, null, null, 1, isOnline = false, isVip = false)
+        val extras = FakeExtrasRepository(
+            StationExtrasState(
+                stationId,
+                albumReviews = AlbumReviewsState(
+                    "B000000001",
+                    AlbumReviewsStatus.Ready,
+                    listOf(
+                        AlbumReview("One", "Blocked Listener", null, null, "unsafe review", null),
+                        AlbumReview("Two", "Visible Listener", null, null, "ordinary review", null),
+                    ),
+                ),
+                members = MembersState(
+                    status = MembersStatus.Ready,
+                    online = listOf(
+                        OnlineMember("Blocked Listener", "1", null),
+                        OnlineMember("Blocked Liste...", "1", null, isNameTruncated = true),
+                        OnlineMember("Visible Listener", "2", null),
+                    ),
+                    members = listOf(member("Blocked Listener"), member("Visible Listener")),
+                ),
+            ),
+        )
+        val safety = enabledSafetyRepository()
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            UnavailableChatRepository(),
+            RecordingSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            safety,
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.blockCommunityUser(stationId, "Blocked Listener")
+        advanceUntilIdle()
+
+        val blocked = viewModel.uiState.value.extras!!
+        assertEquals(listOf("Visible Listener"), blocked.albumReviews.reviews.map { it.author })
+        assertEquals(listOf("Visible Listener"), blocked.members.online.map { it.username })
+        assertEquals(listOf("Visible Listener"), blocked.members.members.map { it.username })
+        assertEquals(1, blocked.members.hiddenBlockedMembers)
+
+        viewModel.confirmSongRequest("")
+        advanceUntilIdle()
+        assertEquals(1, extras.historyCloses)
+        assertEquals(1, extras.memberCloses)
+
+        viewModel.setCommunityContentVisible(false)
+        advanceUntilIdle()
+        val hidden = viewModel.uiState.value.extras!!
+        assertEquals(emptyList<AlbumReview>(), hidden.albumReviews.reviews)
+        assertEquals(emptyList<OnlineMember>(), hidden.members.online)
+        assertEquals(emptyList<MemberSummary>(), hidden.members.members)
+    }
+
+    @Test
+    fun `a mention opens that station's chat and leaves the selected station and its audio alone`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val playback = FakePlaybackController()
+        val chat = FakeChatRepository()
+        val auth = FakeAuthRepository().apply {
+            emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+            emit(AuthState(dfm, AuthStatus.SignedIn, "Metalhead"))
+        }
+        val extras = FakeExtrasRepository(StationExtrasState(sst))
+        val viewModel = MainViewModel(
+            stations,
+            playback,
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            chat,
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.openStationChat(dfm)
+        advanceUntilIdle()
+
+        assertEquals(listOf(sst), playback.selectedStations)
+        assertEquals(sst, stations.observeSelectedStation().first().id)
+        assertEquals(0, playback.stopCalls + playback.playCalls + playback.pauseCalls)
+        val shown = viewModel.uiState.value
+        assertEquals(MainDestination.Chat, shown.destination)
+        assertEquals(dfm, shown.selectedStation?.id)
+        assertEquals(sst, shown.otherSelectedStation?.id)
+        assertEquals("Metalhead", shown.auth?.displayName)
+        assertEquals(dfm, shown.chat?.stationId)
+        assertEquals(1, shown.chatOpenRequest)
+        // The screens that were covering Chat are closed, on the station left and the one shown.
+        assertEquals(2, extras.historyCloses)
+        assertEquals(2, extras.memberCloses)
+
+        viewModel.sendChatMessage("hello")
+        advanceUntilIdle()
+        assertEquals(dfm, chat.sentStation)
+
+        viewModel.selectDestination(MainDestination.Player)
+        advanceUntilIdle()
+        assertEquals(sst, viewModel.uiState.value.selectedStation?.id)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+        assertEquals(listOf(sst), playback.selectedStations)
+    }
+
+    @Test
+    fun `a mention for the selected station opens its chat without a second station, and choosing a station ends it`() =
+        runTest(dispatcher) {
+            val stations = BootstrapStationRepository().apply { selectStation(StationId("sst")) }
+            val viewModel = MainViewModel(
+                stations,
+                FakePlaybackController(),
+                FakeNowPlayingRepository(),
+                FakeQueueRepository(),
+                FakeAuthRepository(),
+                FakeChatRepository(),
+                UnavailableSongRequestRepository(),
+                UnavailableFavoriteTracksRepository(),
+                UnavailableListenerActivityRepository(),
+                enabledSafetyRepository(),
+            )
+            backgroundScope.launch { viewModel.uiState.collect() }
+
+            // A cold start: the tap arrives before anything has been observed.
+            viewModel.openStationChat(StationId("sst"))
+            advanceUntilIdle()
+            assertEquals(MainDestination.Chat, viewModel.uiState.value.destination)
+            assertNull(viewModel.uiState.value.otherSelectedStation)
+
+            viewModel.openStationChat(StationId("dfm"))
+            advanceUntilIdle()
+            viewModel.selectStation(StationId("afm"))
+            advanceUntilIdle()
+            assertEquals("afm", viewModel.uiState.value.selectedStation?.id?.value)
+            assertNull(viewModel.uiState.value.otherSelectedStation)
+        }
+
+    @Test
+    fun `a station chosen outside the screens takes Chat with it after a mention`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            FakeAuthRepository(),
+            FakeChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        // A mention for the station already selected, then a launcher shortcut for another.
+        viewModel.openStationChat(sst)
+        advanceUntilIdle()
+        stations.selectStation(StationId("dfm"))
+        advanceUntilIdle()
+        assertEquals("dfm", viewModel.uiState.value.selectedStation?.id?.value)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+
+        // A mention for another station, then a station chosen in the car or by a shortcut.
+        viewModel.openStationChat(sst)
+        advanceUntilIdle()
+        assertEquals("sst", viewModel.uiState.value.selectedStation?.id?.value)
+        stations.selectStation(StationId("afm"))
+        advanceUntilIdle()
+        assertEquals("afm", viewModel.uiState.value.selectedStation?.id?.value)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+    }
+
+    @Test
+    fun `request activity loads when the station or the sign-in changes while More is shown`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val auth = FakeAuthRepository().apply { emit(AuthState(dfm, AuthStatus.SignedIn, "Listener")) }
+        val activity = FakeListenerActivityRepository()
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            activity,
+            enabledSafetyRepository(),
+        )
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+
+        // The session is restored after More was opened.
+        auth.emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+        advanceUntilIdle()
+        assertEquals(listOf(sst), activity.refreshedStations)
+
+        // A shortcut or the widget changes the station while More stays up.
+        stations.selectStation(dfm)
+        advanceUntilIdle()
+        assertEquals(listOf(sst, dfm), activity.refreshedStations)
+    }
+
+    @Test
+    fun `sign-out and an expired session drop the signed-in profile form and member favorites`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val auth = FakeAuthRepository().apply { emit(AuthState(sst, AuthStatus.SignedIn, "Listener")) }
+        val extras = NetworkStationExtrasRepository(SignedInExtrasRemote())
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        val ends = listOf<Triple<() -> Unit, ProfileEditStatus, MemberFavoritesStatus>>(
+            Triple({ viewModel.signOut(sst) }, ProfileEditStatus.Closed, MemberFavoritesStatus.Closed),
+            // The station ended this one, so what was open says why it is gone.
+            Triple(
+                { auth.emit(AuthState(sst, AuthStatus.Expired, errorMessage = "Expired")) },
+                ProfileEditStatus.SignInRequired,
+                MemberFavoritesStatus.SignInRequired,
+            ),
+        )
+        ends.forEach { (end, profileStatus, favoritesStatus) ->
+            auth.emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+            extras.openProfileEditor(sst)
+            extras.updateProfileDraft(sst, SignedInExtrasRemote.PROFILE.copy(realName = "Unsaved"))
+            extras.openMemberFavorites(sst, "Friend", "7")
+            advanceUntilIdle()
+            assertEquals("Unsaved", viewModel.uiState.value.extras?.profileEdit?.draft?.realName)
+
+            end()
+            advanceUntilIdle()
+
+            val shown = viewModel.uiState.value.extras
+            assertEquals(profileStatus, shown?.profileEdit?.status)
+            assertEquals(null, shown?.profileEdit?.form)
+            assertEquals(null, shown?.profileEdit?.draft)
+            assertEquals(favoritesStatus, shown?.memberFavorites?.status)
+        }
+    }
+
+    private class SignedInExtrasRemote : ExtrasRemoteDataSource {
+        override suspend fun profileEditForm(stationId: StationId) =
+            ProfileEditForm("/form", emptyList(), PROFILE, emptyList())
+        override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int) =
+            FavoriteTracksPage(emptyList(), null, null)
+        override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile) = form
+        override suspend fun profile(stationId: StationId, username: String) = error("not used")
+        override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int) = error("not used")
+        override suspend fun news(stationId: StationId) = error("not used")
+        override suspend fun recentlyAdded(stationId: StationId) = error("not used")
+        override suspend fun albumReviews(stationId: StationId, albumId: String) = error("not used")
+        override suspend fun onlineNow(stationId: StationId) = error("not used")
+        override suspend fun members(stationId: StationId, query: String, sort: MemberListSort, start: Int) =
+            error("not used")
+        override suspend fun calendar(stationId: StationId) = error("not used")
+
+        companion object {
+            val PROFILE = EditableProfile()
+        }
+    }
+
+    private class FakeExtrasRepository(
+        private val state: StationExtrasState,
+    ) : StationExtrasRepository by UnavailableStationExtrasRepository {
+        var historyCloses = 0
+        var memberCloses = 0
+
+        override fun observeExtras(stationId: StationId): Flow<StationExtrasState> =
+            flowOf(if (stationId == state.stationId) state else StationExtrasState(stationId))
+
+        override suspend fun closeHistory(stationId: StationId) {
+            historyCloses++
+        }
+
+        override suspend fun closeMembers(stationId: StationId) {
+            memberCloses++
+        }
+    }
+
     private class FakeNowPlayingDetails(private val current: NowPlayingState?) : NowPlayingDetailsRepository {
         val requests = mutableListOf<StationId>()
 
@@ -897,6 +1374,171 @@ class MainViewModelTest {
         ),
     )
 
+    @Test
+    fun `a successful sign-in clears the earlier favorites sign-in error`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        val favorites = FakeFavoriteTracksRepository(
+            FavoriteTracksState(stationId, FavoriteTracksLoadStatus.Error),
+        )
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            FakeAuthRepository(),
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.signIn(stationId, "Listener", "secret", "1234")
+        advanceUntilIdle()
+
+        assertEquals(listOf(stationId), favorites.clearedStations)
+        assertEquals(FavoriteTracksLoadStatus.Idle, favorites.observeFavorites(stationId).first().status)
+    }
+
+    @Test
+    fun `sign-in and sign-out forget earlier chat send outcomes and a refused sign-in does not`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        val auth = FakeAuthRepository()
+        val chat = FakeChatRepository()
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            chat,
+            UnavailableSongRequestRepository(),
+            FakeFavoriteTracksRepository(FavoriteTracksState(stationId)),
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        advanceUntilIdle()
+
+        viewModel.signIn(stationId, "Listener", "secret", "1234")
+        advanceUntilIdle()
+        viewModel.signOut(stationId)
+        advanceUntilIdle()
+        assertEquals(listOf(stationId to true, stationId to false), chat.clearedSendStates)
+
+        chat.clearedSendStates.clear()
+        auth.refusesSignIn = true
+        viewModel.signIn(stationId, "Listener", "wrong", "1234")
+        advanceUntilIdle()
+        assertTrue(chat.clearedSendStates.isEmpty())
+    }
+
+    @Test
+    fun `favorites load for a station selected from outside the app and after sign-in`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val afm = StationId("afm")
+        val stations = BootstrapStationRepository()
+        val auth = FakeAuthRepository().apply { emit(AuthState(afm, AuthStatus.SignedIn, displayName = "Listener")) }
+        val favorites = FakeFavoriteTracksRepository(FavoriteTracksState(sst))
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.selectDestination(MainDestination.Favorites)
+        advanceUntilIdle()
+        // Signed out: nothing is read, so no sign-in error is left behind.
+        assertEquals(emptyList<StationId>(), favorites.refreshedStations)
+
+        // As a launcher or car selection does, without going through the tab.
+        stations.selectStation(afm)
+        advanceUntilIdle()
+        assertEquals(listOf(afm), favorites.refreshedStations)
+
+        stations.selectStation(sst)
+        auth.emit(AuthState(sst, AuthStatus.SignedIn, displayName = "Listener"))
+        advanceUntilIdle()
+        assertEquals(listOf(afm, sst), favorites.refreshedStations)
+    }
+
+    @Test
+    fun `adding the playing track to favorites marks the lists to be read again`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val auth = FakeAuthRepository().apply { emit(AuthState(sst, AuthStatus.SignedIn, displayName = "Listener")) }
+        val favorites = FakeFavoriteTracksRepository(FavoriteTracksState(sst, FavoriteTracksLoadStatus.Ready))
+        val nowPlaying = FakeNowPlayingRepository().apply {
+            state.value = NowPlayingState(sst, "Composer - Opening", track = "Opening")
+        }
+        val trackActions = object : TrackActionsRepository by UnavailableTrackActionsRepository {
+            val state = MutableStateFlow(TrackActionsState(sst))
+
+            override fun observeTrackActions(stationId: StationId) = state
+
+            override suspend fun addCurrentTrackToFavorites(
+                stationId: StationId,
+                trackTitle: String,
+                artist: String?,
+                albumId: String?,
+            ) {
+                state.value = TrackActionsState(sst, FavoriteActionState(FavoriteActionStatus.Added, trackTitle))
+            }
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            nowPlaying,
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+            trackActions = trackActions,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.addCurrentTrackToFavorites()
+        advanceUntilIdle()
+
+        assertEquals(listOf(sst), favorites.invalidatedStations)
+    }
+
+    @Test
+    fun `a slow station does not delay restoring the others`() = runTest(dispatcher) {
+        val slow = CompletableDeferred<Unit>()
+        val auth = FakeAuthRepository()
+        val stations = BootstrapStationRepository()
+        auth.pendingRestores[stations.observeStations().first().first().id] = slow
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        assertEquals(stations.observeStations().first().map { it.id }, auth.restoredStations)
+        slow.complete(Unit)
+    }
+
     private class FakeNowPlayingRepository : NowPlayingRepository {
         val state = MutableStateFlow(NowPlayingState())
 
@@ -909,11 +1551,14 @@ class MainViewModelTest {
         val refreshedStations = mutableListOf<StationId>()
         val signedInStations = mutableListOf<StationId>()
         val signedOutStations = mutableListOf<StationId>()
+        val pendingRestores = mutableMapOf<StationId, CompletableDeferred<Unit>>()
+        var refusesSignIn = false
 
         override fun observeAuth(stationId: StationId): Flow<AuthState> = state(stationId)
 
         override suspend fun restoreSession(stationId: StationId) {
             restoredStations += stationId
+            pendingRestores[stationId]?.await()
         }
 
         override suspend fun refreshChallenge(stationId: StationId) {
@@ -927,6 +1572,7 @@ class MainViewModelTest {
             securityCode: String,
         ) {
             signedInStations += stationId
+            if (refusesSignIn) return
             state(stationId).value = AuthState(stationId, AuthStatus.SignedIn, displayName = username)
         }
 
@@ -1021,8 +1667,12 @@ class MainViewModelTest {
     private class FakeFavoriteTracksRepository(initial: FavoriteTracksState) : FavoriteTracksRepository {
         private val state = MutableStateFlow(initial)
         val clearedStations = mutableListOf<StationId>()
+        val refreshedStations = mutableListOf<StationId>()
+        val invalidatedStations = mutableListOf<StationId>()
         override fun observeFavorites(stationId: StationId): Flow<FavoriteTracksState> = state
-        override suspend fun refresh(stationId: StationId) = Unit
+        override suspend fun refresh(stationId: StationId) {
+            refreshedStations += stationId
+        }
         override suspend fun loadMore(stationId: StationId) = Unit
         override suspend fun setRequestableOnly(stationId: StationId, requestableOnly: Boolean) = Unit
         override suspend fun refreshRanked(stationId: StationId) = Unit
@@ -1034,9 +1684,12 @@ class MainViewModelTest {
         ) = Unit
         override suspend fun changeRankedFavorite(
             stationId: StationId,
-            position: Int,
+            track: FavoriteTrack,
             change: com.codeframe78.twentyfourseven.player.domain.FavoriteChange,
         ) = Unit
+        override suspend fun invalidate(stationId: StationId) {
+            invalidatedStations += stationId
+        }
         override suspend fun clear(stationId: StationId) {
             clearedStations += stationId
             state.value = FavoriteTracksState(stationId)
@@ -1053,6 +1706,7 @@ class MainViewModelTest {
             states.getOrPut(stationId) { MutableStateFlow(SongRequestState(stationId)) }
 
         override suspend fun search(stationId: StationId, query: String, field: RequestSearchField) = Unit
+        override suspend fun loadMoreResults(stationId: StationId) = Unit
         override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode) = Unit
         val openedTargets = mutableListOf<RequestSearchTarget>()
 
@@ -1146,6 +1800,12 @@ class MainViewModelTest {
 
         override suspend fun loadEmoticons(stationId: StationId) {
             emoticonsStation = stationId
+        }
+
+        val clearedSendStates = mutableListOf<Pair<StationId, Boolean>>()
+
+        override fun clearSendState(stationId: StationId, keepUnconfirmed: Boolean) {
+            clearedSendStates += stationId to keepUnconfirmed
         }
 
         var emoticonsStation: StationId? = null

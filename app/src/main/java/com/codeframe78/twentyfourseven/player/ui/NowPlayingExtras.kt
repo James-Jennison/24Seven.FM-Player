@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -184,7 +186,7 @@ internal fun TrackActionButtons(
     val station = state.selectedStation ?: return
     val nowPlaying = state.nowPlaying
     if (state.auth?.status != AuthStatus.SignedIn || nowPlaying.track.isNullOrBlank()) return
-    val favorite = state.trackActions?.favorite?.takeIf { it.trackTitle == nowPlaying.track }
+    val favorite = state.trackActions?.favorite?.takeIf { it.describes(nowPlaying) }
     val colors = if (onArtwork) {
         IconButtonDefaults.filledIconButtonColors(
             containerColor = Color.Black.copy(alpha = 0.6f),
@@ -285,7 +287,8 @@ internal fun AlbumRatingDialog(state: MainUiState, actions: TrackActions) {
         modifier = Modifier.testTag("album_rating_dialog"),
         title = { Text("Rate this album") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A short window or large text must still reach the last rating.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rating.albumTitle?.let { Text(it, fontWeight = FontWeight.SemiBold) }
                 rating.artist?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 currentRatingLine(rating.currentRating, rating.voteCount)?.let { line ->
@@ -374,7 +377,7 @@ internal fun currentRatingLine(currentRating: String?, voteCount: String?): Stri
 
 /** The outcome of the favorite action, shown only while it still describes the track that is playing. */
 internal fun favoriteResultLine(state: MainUiState): String? {
-    val favorite = state.trackActions?.favorite?.takeIf { it.trackTitle == state.nowPlaying.track } ?: return null
+    val favorite = state.trackActions?.favorite?.takeIf { it.describes(state.nowPlaying) } ?: return null
     val station = state.selectedStation?.shortName ?: "station"
     return when (favorite.status) {
         FavoriteActionStatus.Added -> "Added to your $station favorites"
@@ -382,6 +385,7 @@ internal fun favoriteResultLine(state: MainUiState): String? {
         FavoriteActionStatus.TrackChanged -> "The track changed before it could be added"
         FavoriteActionStatus.SignInRequired -> "Sign in to $station to add favorites"
         FavoriteActionStatus.Failed -> "The favorite could not be added right now"
+        FavoriteActionStatus.Unconfirmed -> "$station did not confirm the favorite was added"
         FavoriteActionStatus.Idle, FavoriteActionStatus.Working -> null
     }
 }

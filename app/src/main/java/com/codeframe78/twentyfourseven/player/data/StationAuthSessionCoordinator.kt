@@ -120,8 +120,13 @@ internal class StationAuthSessionCoordinator(
         validity(canonical).value = ProtectedSessionValidity.SignedOut
     }
 
+    /**
+     * Ends a saved sign-in the station no longer honours. A station with no saved sign-in has nothing to expire:
+     * its cookies may belong to the anti-spam check of a sign-in form that is still open, so they are kept.
+     */
     fun expire(stationId: StationId) {
         val canonical = stationId.canonicalized()
+        if (store.loadDisplayName(canonical) == null) return
         sessions.remove(canonical)
         store.clear(canonical)
         validity(canonical).value = ProtectedSessionValidity.Expired

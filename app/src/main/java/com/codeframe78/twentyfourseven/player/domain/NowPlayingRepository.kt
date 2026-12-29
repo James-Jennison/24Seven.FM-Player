@@ -20,10 +20,9 @@ data class NowPlayingState(
     /** The station's own details for the track named by [displayTitle], or this state when they describe another. */
     fun withStationDetails(details: NowPlayingState?): NowPlayingState {
         if (details == null) return this
-        val sameTrack = details.track?.trackMatchKey()?.takeIf(String::isNotEmpty)
-            ?.let { displayTitle?.trackMatchKey()?.contains(it) } == true
+        val sameTrack = displayTitle?.let(details::describes) == true
         return copy(
-            artworkUrl = details.artworkUrl ?: artworkUrl,
+            artworkUrl = if (sameTrack) details.artworkUrl ?: artworkUrl else artworkUrl,
             artist = if (sameTrack) details.artist else artist,
             album = if (sameTrack) details.album else album,
             track = if (sameTrack) details.track else track,
@@ -39,6 +38,10 @@ data class NowPlayingState(
             },
         )
     }
+
+    /** Whether these station details are about the track named by a stream title. */
+    fun describes(streamTitle: String): Boolean = track?.trackMatchKey()?.takeIf(String::isNotEmpty)
+        ?.let { streamTitle.trackMatchKey().contains(it) } == true
 }
 
 interface NowPlayingRepository {

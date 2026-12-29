@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,9 +36,14 @@ internal fun RequestConfirmationDialog(
     val availability = requests.tracks.firstOrNull { it.songId == track.songId }?.availability
         ?: track.availability
     var confirmationStarted by remember(prepared.stationId, track.albumId, track.songId) { mutableStateOf(false) }
-    var requestMessage by remember(track.albumId, track.songId) { mutableStateOf("") }
+    // Saved, so folding or rotating the device does not lose what the listener typed.
+    var requestMessage by rememberSaveable(prepared.stationId.value, track.albumId, track.songId) {
+        mutableStateOf("")
+    }
+    // Once sending has begun there is nothing to cancel, and closing would only hide the outcome.
+    val sending = confirmationStarted || requests.status == SongRequestLoadStatus.Submitting
     AlertDialog(
-        onDismissRequest = { if (!confirmationStarted) onCancelRequest() },
+        onDismissRequest = { if (!sending) onCancelRequest() },
         title = { Text("Request this track?") },
         text = {
             Column(
@@ -61,9 +67,9 @@ internal fun RequestConfirmationDialog(
                 availability.detail?.let { detail ->
                     Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (confirmationStarted) {
+                if (sending) {
                     Text(
-                        "Checking current station status…",
+                        "Sending your request. It cannot be cancelled now.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -101,12 +107,12 @@ internal fun RequestConfirmationDialog(
                     confirmationStarted = true
                     onConfirmRequest(requestMessage)
                 },
-                enabled = !confirmationStarted && requests.status != SongRequestLoadStatus.Submitting &&
+                enabled = !sending &&
                     availability.canRequest && state.communitySafety.canContributeCommunityContent &&
                     state.selectedStation?.id == prepared.stationId &&
                     state.auth?.displayName?.trim() == prepared.accountDisplayName,
             ) { Text("Send request") }
         },
-        dismissButton = { TextButton(onClick = onCancelRequest) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onCancelRequest, enabled = !sending) { Text("Cancel") } },
     )
 }

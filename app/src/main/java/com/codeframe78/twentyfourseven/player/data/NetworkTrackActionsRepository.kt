@@ -27,29 +27,47 @@ internal class NetworkTrackActionsRepository(
     override fun observeTrackActions(stationId: StationId): Flow<TrackActionsState> =
         state(stationId.canonicalized()).asStateFlow()
 
-    override suspend fun addCurrentTrackToFavorites(stationId: StationId, trackTitle: String) {
+    override suspend fun addCurrentTrackToFavorites(
+        stationId: StationId,
+        trackTitle: String,
+        artist: String?,
+        albumId: String?,
+    ) {
         val canonical = stationId.canonicalized()
         if (trackTitle.isBlank()) return
-        val working = FavoriteActionState(FavoriteActionStatus.Working, trackTitle)
+        val working = FavoriteActionState(FavoriteActionStatus.Working, trackTitle, artist, albumId)
         // A second tap while the first is still running must not send the request twice.
         val previous = state(canonical).getAndUpdate { current ->
             if (current.favorite.status == FavoriteActionStatus.Working) current else current.copy(favorite = working)
         }
         if (previous.favorite.status == FavoriteActionStatus.Working) return
+        // Only this add's own Working entry is answered: after a sign-out it is gone, even if the same track is
+        // being added again.
+        fun finish(favorite: FavoriteActionState) {
+            state(canonical).update { if (it.favorite === working) it.copy(favorite = favorite) else it }
+        }
         val status = try {
             when (remote.addCurrentTrackToFavorites(canonical, trackTitle)) {
                 AddFavoriteOutcome.Added -> FavoriteActionStatus.Added
                 AddFavoriteOutcome.AlreadyFavorite -> FavoriteActionStatus.AlreadyFavorite
                 AddFavoriteOutcome.TrackChanged -> FavoriteActionStatus.TrackChanged
                 AddFavoriteOutcome.SignInRequired -> FavoriteActionStatus.SignInRequired
+                AddFavoriteOutcome.NotConfirmed -> FavoriteActionStatus.Unconfirmed
             }
         } catch (cancellation: CancellationException) {
-            state(canonical).update { it.copy(favorite = FavoriteActionState()) }
+            finish(FavoriteActionState())
             throw cancellation
         } catch (_: Exception) {
             FavoriteActionStatus.Failed
         }
-        state(canonical).update { it.copy(favorite = FavoriteActionState(status, trackTitle)) }
+        finish(FavoriteActionState(status, trackTitle, artist, albumId))
+    }
+
+    override suspend fun resetFavorite(stationId: StationId) {
+        state(stationId.canonicalized()).update { current ->
+            // An add on its way keeps its state, so a second tap cannot send it again.
+            if (current.favorite.status == FavoriteActionStatus.Working) current else current.copy(favorite = FavoriteActionState())
+        }
     }
 
     override suspend fun openAlbumRating(stationId: StationId, albumId: String) {
@@ -63,7 +81,14 @@ internal class NetworkTrackActionsRepository(
                     if (failure is CancellationException) throw failure
                     AlbumRatingState(AlbumRatingStatus.Error, albumId = albumId)
                 }
-            state(canonical).update { it.copy(rating = rating) }
+            // A dialog closed, or an account cleared, while loading stays closed.
+            state(canonical).update {
+                if (it.rating.status == AlbumRatingStatus.Loading && it.rating.albumId == albumId) {
+                    it.copy(rating = rating)
+                } else {
+                    it
+                }
+            }
         }
     }
 
@@ -73,7 +98,12 @@ internal class NetworkTrackActionsRepository(
             val current = state(canonical).value.rating
             val albumId = current.albumId ?: return
             if (current.status != AlbumRatingStatus.Ready || current.options.none { it.value == value }) return
-            state(canonical).update { it.copy(rating = current.copy(status = AlbumRatingStatus.Submitting)) }
+            val submitting = current.copy(status = AlbumRatingStatus.Submitting)
+            state(canonical).update { it.copy(rating = submitting) }
+            // An account cleared meanwhile, even one that is rating again, does not get this one's result.
+            fun finish(rating: AlbumRatingState) = state(canonical).update {
+                if (it.rating === submitting) it.copy(rating = rating) else it
+            }
             val rating = try {
                 when (val result = remote.submitAlbumRating(canonical, albumId, value)) {
                     is AlbumRatingSubmission.Rated ->
@@ -85,15 +115,13 @@ internal class NetworkTrackActionsRepository(
                     )
                 }
             } catch (cancellation: CancellationException) {
-                state(canonical).update {
-                    it.copy(rating = current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList()))
-                }
+                finish(current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList()))
                 throw cancellation
             } catch (_: Exception) {
                 // The request may have reached the station, so the outcome is unknown rather than failed.
                 current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList())
             }
-            state(canonical).update { it.copy(rating = rating) }
+            finish(rating)
         }
     }
 

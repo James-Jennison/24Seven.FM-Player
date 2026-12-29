@@ -1,5 +1,6 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import androidx.test.filters.SdkSuppress
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -51,6 +52,24 @@ class AppGuideTest {
     }
 
     @Test
+    fun guideButtonsStayInViewWhenTheStationsDoNotFit() {
+        composeRule.setContent {
+            TwentyFourSevenTheme {
+                AppGuideDialog(
+                    stations = List(20) { guideStations[0].copy(id = StationId("many$it"), name = "Station $it") },
+                    selectedStationId = null,
+                    onSelectStation = {},
+                    onDismiss = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("app_guide_skip").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_guide_complete").assertIsDisplayed()
+    }
+
+    @Test
     fun guideListsStationsAndCompletesWithTheChosenOne() {
         var completed = false
         var chosen: StationId? = null
@@ -75,11 +94,14 @@ class AppGuideTest {
         assertTrue(completed)
     }
 
+    // The test library can read a dialog's pixels only from Android 9.
+    @SdkSuppress(minSdkVersion = 28)
     @Test
     fun guideTitleAndBodyUseReadableContentColorInDarkTheme() {
         assertTextUsesReadableContentColor(darkTheme = true)
     }
 
+    @SdkSuppress(minSdkVersion = 28)
     @Test
     fun guideTitleAndBodyUseReadableContentColorInLightTheme() {
         assertTextUsesReadableContentColor(darkTheme = false)

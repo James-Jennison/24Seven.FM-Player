@@ -40,6 +40,8 @@ data class MemberProfileState(
     val status: MemberProfileStatus = MemberProfileStatus.Closed,
     val requestedName: String = "",
     val profile: MemberProfile? = null,
+    /** The station answered with a server error or an empty page, so the fault is its own. */
+    val stationSide: Boolean = false,
 )
 
 enum class MemberFavoritesStatus { Closed, Loading, Ready, SignInRequired, Error }
@@ -49,6 +51,15 @@ data class MemberFavoritesState(
     val status: MemberFavoritesStatus = MemberFavoritesStatus.Closed,
     val memberName: String = "",
     val tracks: List<FavoriteTrack> = emptyList(),
+    val memberNumber: String = "",
+    /** The page after the last one read, when the station links to one. */
+    val nextPage: Int? = null,
+    /** The size of the whole list as the station states it, when it states one. */
+    val totalTracks: Int? = null,
+    val loadingMore: Boolean = false,
+    /** True when the last attempt to read the next page failed; the pages already read stay. */
+    val moreFailed: Boolean = false,
+    val stationSide: Boolean = false,
 )
 
 /** One track from the station's played-history archive. Times are on the station's own clock. */
@@ -72,6 +83,7 @@ data class PlayedHistoryState(
     /** The first hour of the two-hour block being shown, on the station's clock. */
     val startHour: Int = 0,
     val entries: List<PlayedHistoryEntry> = emptyList(),
+    val stationSide: Boolean = false,
 )
 
 data class StationNewsStory(
@@ -88,6 +100,7 @@ enum class StationNewsStatus { Idle, Loading, Ready, Error }
 data class StationNewsState(
     val status: StationNewsStatus = StationNewsStatus.Idle,
     val stories: List<StationNewsStory> = emptyList(),
+    val stationSide: Boolean = false,
 )
 
 data class StationExtrasState(
@@ -129,6 +142,8 @@ interface StationExtrasRepository {
     suspend fun openProfile(stationId: StationId, username: String)
     suspend fun closeProfile(stationId: StationId)
     suspend fun openMemberFavorites(stationId: StationId, memberName: String, memberNumber: String)
+    /** Reads the next page of the member's list that is open and adds it to the tracks shown. */
+    suspend fun loadMoreMemberFavorites(stationId: StationId)
     suspend fun closeMemberFavorites(stationId: StationId)
     suspend fun loadHistory(stationId: StationId, date: LocalDate, startHour: Int)
     suspend fun closeHistory(stationId: StationId)
@@ -149,9 +164,18 @@ interface StationExtrasRepository {
     /** Loads the signed-in member's own Edit Profile form. Needs the station session. */
     suspend fun openProfileEditor(stationId: StationId)
 
+    /** Keeps the member's unsaved changes in memory while the editor is open. */
+    suspend fun updateProfileDraft(stationId: StationId, profile: EditableProfile)
+
     /** Sends the whole form back with these fields changed, then reads it again to confirm what the station kept. */
     suspend fun saveProfile(stationId: StationId, profile: EditableProfile)
     suspend fun closeProfileEditor(stationId: StationId)
+
+    /** Drops what was read with a station session that has ended, a save in flight included. */
+    suspend fun clearSignedInState(stationId: StationId)
+
+    /** The station ended the session: what is open drops what it read and asks the member to sign in again. */
+    suspend fun expireSignedInState(stationId: StationId)
 }
 
 object UnavailableStationExtrasRepository : StationExtrasRepository {
@@ -159,6 +183,7 @@ object UnavailableStationExtrasRepository : StationExtrasRepository {
     override suspend fun openProfile(stationId: StationId, username: String) = Unit
     override suspend fun closeProfile(stationId: StationId) = Unit
     override suspend fun openMemberFavorites(stationId: StationId, memberName: String, memberNumber: String) = Unit
+    override suspend fun loadMoreMemberFavorites(stationId: StationId) = Unit
     override suspend fun closeMemberFavorites(stationId: StationId) = Unit
     override suspend fun loadHistory(stationId: StationId, date: LocalDate, startHour: Int) = Unit
     override suspend fun closeHistory(stationId: StationId) = Unit
@@ -172,6 +197,9 @@ object UnavailableStationExtrasRepository : StationExtrasRepository {
     override suspend fun closeMembers(stationId: StationId) = Unit
     override suspend fun refreshCalendar(stationId: StationId) = Unit
     override suspend fun openProfileEditor(stationId: StationId) = Unit
+    override suspend fun updateProfileDraft(stationId: StationId, profile: EditableProfile) = Unit
     override suspend fun saveProfile(stationId: StationId, profile: EditableProfile) = Unit
     override suspend fun closeProfileEditor(stationId: StationId) = Unit
+    override suspend fun clearSignedInState(stationId: StationId) = Unit
+    override suspend fun expireSignedInState(stationId: StationId) = Unit
 }

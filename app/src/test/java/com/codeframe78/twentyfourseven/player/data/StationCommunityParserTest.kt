@@ -29,6 +29,16 @@ class StationCommunityParserTest {
     }
 
     @Test
+    fun `a name the station has shortened is marked`() {
+        val html = StationCommunityFixtures.onlineBlock().replace(">Listener<", ">ChuckSchlongDi...<")
+
+        val member = parser.parseOnlineBlock(html, origin).members.first()
+
+        assertEquals(true, member.isNameTruncated)
+        assertEquals(false, parser.parseOnlineBlock(StationCommunityFixtures.onlineBlock(), origin).members.first().isNameTruncated)
+    }
+
+    @Test
     fun `an online member linked to another origin has no member number`() {
         val html = StationCommunityFixtures.onlineBlock(
             listenerHref = "https://example.com/modules.php?name=Forums&file=profile&mode=viewprofile&u=101",

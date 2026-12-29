@@ -7,6 +7,7 @@ import com.codeframe78.twentyfourseven.player.domain.CalendarEntry
 import com.codeframe78.twentyfourseven.player.domain.CalendarEntryKind
 import com.codeframe78.twentyfourseven.player.domain.CalendarStatus
 import com.codeframe78.twentyfourseven.player.domain.EditableProfile
+import com.codeframe78.twentyfourseven.player.domain.loadFailureText
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FlagOption
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
@@ -14,10 +15,12 @@ import com.codeframe78.twentyfourseven.player.domain.MemberSummary
 import com.codeframe78.twentyfourseven.player.domain.MembersStatus
 import com.codeframe78.twentyfourseven.player.domain.OnlineMember
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditState
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditStatus
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedAlbum
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedBatch
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesState
 import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
 import com.codeframe78.twentyfourseven.player.domain.MemberProfileStatus
@@ -26,7 +29,11 @@ import com.codeframe78.twentyfourseven.player.domain.PlayedHistoryStatus
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStatus
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +44,7 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.MonthDay
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkStationExtrasRepositoryTest {
     private val station = StationId("sst")
 
@@ -86,6 +94,31 @@ class NetworkStationExtrasRepositoryTest {
         with(offline.observeExtras(station).first().memberFavorites) {
             assertEquals(MemberFavoritesStatus.Error, status)
             assertEquals("Listener", memberName)
+        }
+    }
+
+    @Test
+    fun `the next page of a member's list is added without repeats and a failed one keeps the rows`() = runTest {
+        val remote = FakeRemote(memberPages = 2)
+        val repository = NetworkStationExtrasRepository(remote)
+        repository.openMemberFavorites(station, "Listener", "4821")
+
+        remote.moreFailure = IOException("offline")
+        repository.loadMoreMemberFavorites(station)
+        with(repository.observeExtras(station).first().memberFavorites) {
+            assertEquals(true, moreFailed)
+            assertEquals(1, tracks.size)
+            assertEquals(2, nextPage)
+        }
+
+        remote.moreFailure = null
+        repository.loadMoreMemberFavorites(station)
+        with(repository.observeExtras(station).first().memberFavorites) {
+            assertEquals(listOf("Opening", "Finale"), tracks.map { it.title })
+            assertEquals(null, nextPage)
+            assertEquals(2, totalTracks)
+            assertEquals(false, loadingMore)
+            assertEquals(false, moreFailed)
         }
     }
 
@@ -257,9 +290,128 @@ class NetworkStationExtrasRepositoryTest {
         )
     }
 
+    @Test
+    fun `a refused profile save names the station's answer`() = runTest {
+        val repository = NetworkStationExtrasRepository(FakeRemote(saveFailure = StationHttpException(403)))
+        repository.openProfileEditor(station)
+        repository.saveProfile(station, EditableProfile(realName = "Pat L."))
+        with(repository.observeExtras(station).first().profileEdit) {
+            assertEquals(ProfileEditStatus.Ready, status)
+            assertTrue(message.orEmpty().contains("HTTP 403"))
+        }
+    }
+
+    @Test
+    fun `unsaved profile changes are held through a failed save and dropped once saved`() = runTest {
+        val edited = EditableProfile(realName = "Pat L.", bio = "New bio")
+        val failing = NetworkStationExtrasRepository(FakeRemote(saveFailure = StationHttpException(503)))
+        failing.openProfileEditor(station)
+        failing.updateProfileDraft(station, edited)
+        assertEquals(edited, failing.observeExtras(station).first().profileEdit.draft)
+        failing.saveProfile(station, edited)
+        assertEquals(edited, failing.observeExtras(station).first().profileEdit.draft)
+        failing.closeProfileEditor(station)
+        assertNull(failing.observeExtras(station).first().profileEdit.draft)
+
+        val saving = NetworkStationExtrasRepository(FakeRemote())
+        saving.openProfileEditor(station)
+        saving.updateProfileDraft(station, edited)
+        saving.saveProfile(station, edited)
+        assertNull(saving.observeExtras(station).first().profileEdit.draft)
+    }
+
+    @Test
+    fun `an ended session stays cleared when a save in flight answers afterwards`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkStationExtrasRepository(FakeRemote(saveGate = gate))
+        repository.openMemberFavorites(station, "Listener", "4821")
+        repository.openProfileEditor(station)
+        val saving = launch { repository.saveProfile(station, EditableProfile(realName = "Pat L.")) }
+        runCurrent()
+        assertEquals(ProfileEditStatus.Saving, repository.observeExtras(station).first().profileEdit.status)
+
+        repository.clearSignedInState(station)
+        gate.complete(Unit)
+        saving.join()
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditStatus.Closed, profileEdit.status)
+            assertNull(profileEdit.form)
+            assertEquals(MemberFavoritesStatus.Closed, memberFavorites.status)
+        }
+    }
+
+    @Test
+    fun `a session the station ended asks for sign-in again even when a save in flight answers afterwards`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkStationExtrasRepository(FakeRemote(saveGate = gate))
+        repository.openMemberFavorites(station, "Listener", "4821")
+        repository.openProfileEditor(station)
+        val saving = launch { repository.saveProfile(station, EditableProfile(realName = "Pat L.")) }
+        runCurrent()
+
+        repository.expireSignedInState(station)
+        gate.complete(Unit)
+        saving.join()
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditState(ProfileEditStatus.SignInRequired), profileEdit)
+            assertEquals(MemberFavoritesState(MemberFavoritesStatus.SignInRequired, "Listener"), memberFavorites)
+        }
+    }
+
+    @Test
+    fun `a session that ends with nothing open opens nothing`() = runTest {
+        val repository = NetworkStationExtrasRepository(FakeRemote())
+
+        repository.expireSignedInState(station)
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditStatus.Closed, profileEdit.status)
+            assertEquals(MemberFavoritesStatus.Closed, memberFavorites.status)
+        }
+    }
+
+    @Test
+    fun `every station page names a server error as the station's problem and an offline failure as a plain failure`() = runTest {
+        for ((failure, stationSide) in listOf<Pair<Exception, Boolean>>(
+            StationHttpException(500) to true,
+            StationHttpException(503) to true,
+            StationFormUnavailableException() to true,
+            StationHttpException(404) to false,
+            java.io.IOException("offline") to false,
+        )) {
+            val repository = NetworkStationExtrasRepository(FakeRemote(failure = failure))
+            repository.refreshCalendar(station)
+            repository.refreshNews(station)
+            repository.refreshRecentlyAdded(station)
+            repository.openMembers(station)
+            repository.openProfile(station, "Listener")
+            repository.loadHistory(station, LocalDate.of(2026, 10, 29), 0)
+            repository.openAlbumReviews(station, "B000000001")
+            with(repository.observeExtras(station).first()) {
+                assertEquals("calendar $failure", stationSide, calendar.stationSide)
+                assertEquals("news $failure", stationSide, news.stationSide)
+                assertEquals("recent $failure", stationSide, recentlyAdded.stationSide)
+                assertEquals("members $failure", stationSide, members.stationSide)
+                assertEquals("profile $failure", stationSide, profile.stationSide)
+                assertEquals("history $failure", stationSide, history.stationSide)
+                assertEquals("reviews $failure", stationSide, albumReviews.stationSide)
+            }
+        }
+        assertEquals(
+            "Reviews could not be loaded right now.",
+            loadFailureText("Reviews could not be loaded right now.", "album page", stationSide = false),
+        )
+        assertTrue(loadFailureText("x", "calendar page", stationSide = true).contains("problem on the station"))
+    }
+
     private class FakeRemote(
         private val failure: Exception? = null,
         private val keepsEdits: Boolean = true,
+        private val memberPages: Int? = null,
+        private val saveFailure: Exception? = null,
+        private val saveGate: CompletableDeferred<Unit>? = null,
     ) : ExtrasRemoteDataSource {
         val historyRequests = mutableListOf<Pair<LocalDate, Int>>()
         val memberRequests = mutableListOf<Triple<String, MemberListSort, Int>>()
@@ -304,6 +456,8 @@ class NetworkStationExtrasRepositoryTest {
 
         override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile): ProfileEditForm {
             failure?.let { throw it }
+            saveFailure?.let { throw it }
+            saveGate?.await()
             savedProfiles += edited
             if (keepsEdits) kept = edited
             return profileEditForm(stationId)
@@ -318,9 +472,15 @@ class NetworkStationExtrasRepositoryTest {
             }
         }
 
-        override suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack> {
+        var moreFailure: Exception? = null
+
+        override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int): FavoriteTracksPage {
             failure?.let { throw it }
-            return listOf(FavoriteTrack(1, "Opening", "Album Two", "Composer Two"))
+            val opening = FavoriteTrack(1, "Opening", "Album Two", "Composer Two", songId = "11")
+            if (page == 1) return FavoriteTracksPage(listOf(opening), nextPage = memberPages, totalTracks = null)
+            moreFailure?.let { throw it }
+            val finale = FavoriteTrack(2, "Finale", "Album Two", "Composer Two", songId = "12")
+            return FavoriteTracksPage(listOf(opening, finale), nextPage = null, totalTracks = 2)
         }
 
         override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry> {

@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,8 +58,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { if (it.profile.isLoading(name)) it.copy(profile = MemberProfileState()) else it }
             throw cancellation
-        } catch (_: Exception) {
-            MemberProfileState(MemberProfileStatus.Error, name)
+        } catch (failure: Exception) {
+            MemberProfileState(MemberProfileStatus.Error, name, stationSide = failure.isStationSideFailure())
         }
         // A card the listener already closed, or replaced with another member's, is left alone.
         state.update { if (it.profile.isLoading(name)) it.copy(profile = loaded) else it }
@@ -72,10 +73,14 @@ internal class NetworkStationExtrasRepository(
         val state = state(stationId.canonicalized())
         state.update { it.copy(memberFavorites = MemberFavoritesState(MemberFavoritesStatus.Loading, memberName)) }
         val loaded = try {
+            val page = remote.memberFavorites(state.value.stationId, memberNumber)
             MemberFavoritesState(
                 MemberFavoritesStatus.Ready,
                 memberName,
-                remote.memberFavorites(state.value.stationId, memberNumber),
+                page.tracks,
+                memberNumber = memberNumber,
+                nextPage = page.nextPage.takeIf { page.tracks.isNotEmpty() },
+                totalTracks = page.totalTracks,
             )
         } catch (cancellation: CancellationException) {
             state.update {
@@ -84,10 +89,44 @@ internal class NetworkStationExtrasRepository(
             throw cancellation
         } catch (_: FavoritesAuthenticationRequiredException) {
             MemberFavoritesState(MemberFavoritesStatus.SignInRequired, memberName)
-        } catch (_: Exception) {
-            MemberFavoritesState(MemberFavoritesStatus.Error, memberName)
+        } catch (failure: Exception) {
+            MemberFavoritesState(MemberFavoritesStatus.Error, memberName, stationSide = failure.isStationSideFailure())
         }
         state.update { if (it.memberFavorites.isLoading(memberName)) it.copy(memberFavorites = loaded) else it }
+    }
+
+    override suspend fun loadMoreMemberFavorites(stationId: StationId) {
+        val state = state(stationId.canonicalized())
+        val before = state.getAndUpdate {
+            val list = it.memberFavorites
+            if (list.canLoadMore()) it.copy(memberFavorites = list.copy(loadingMore = true, moreFailed = false)) else it
+        }.memberFavorites
+        if (!before.canLoadMore()) return
+        val next = before.nextPage ?: return
+        // Applied only to the same member's list still waiting for this page.
+        fun finish(transform: (MemberFavoritesState) -> MemberFavoritesState) = state.update {
+            val list = it.memberFavorites
+            val waiting = list.loadingMore && list.memberNumber == before.memberNumber && list.nextPage == next
+            if (waiting) it.copy(memberFavorites = transform(list)) else it
+        }
+        try {
+            val page = remote.memberFavorites(state.value.stationId, before.memberNumber, next)
+            finish {
+                it.copy(
+                    tracks = mergeFavoritePage(it.tracks, page.tracks),
+                    nextPage = page.nextPage.takeIf { number -> page.tracks.isNotEmpty() && number != null && number > next },
+                    totalTracks = page.totalTracks ?: it.totalTracks,
+                    loadingMore = false,
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            finish { it.copy(loadingMore = false) }
+            throw cancellation
+        } catch (_: FavoritesAuthenticationRequiredException) {
+            finish { MemberFavoritesState(MemberFavoritesStatus.SignInRequired, it.memberName) }
+        } catch (_: Exception) {
+            finish { it.copy(loadingMore = false, moreFailed = true) }
+        }
     }
 
     override suspend fun closeMemberFavorites(stationId: StationId) {
@@ -109,8 +148,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { if (it.history.isLoading(date, block)) it.copy(history = PlayedHistoryState()) else it }
             throw cancellation
-        } catch (_: Exception) {
-            PlayedHistoryState(PlayedHistoryStatus.Error, date, block)
+        } catch (failure: Exception) {
+            PlayedHistoryState(PlayedHistoryStatus.Error, date, block, stationSide = failure.isStationSideFailure())
         }
         state.update { if (it.history.isLoading(date, block)) it.copy(history = loaded) else it }
     }
@@ -129,8 +168,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { it.copy(news = it.news.copy(status = StationNewsStatus.Idle)) }
             throw cancellation
-        } catch (_: Exception) {
-            state.update { it.copy(news = it.news.copy(status = StationNewsStatus.Error)) }
+        } catch (failure: Exception) {
+            state.update { it.copy(news = it.news.copy(status = StationNewsStatus.Error, stationSide = failure.isStationSideFailure())) }
         }
     }
 
@@ -146,8 +185,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { it.copy(recentlyAdded = it.recentlyAdded.copy(status = RecentlyAddedStatus.Idle)) }
             throw cancellation
-        } catch (_: Exception) {
-            state.update { it.copy(recentlyAdded = it.recentlyAdded.copy(status = RecentlyAddedStatus.Error)) }
+        } catch (failure: Exception) {
+            state.update { it.copy(recentlyAdded = it.recentlyAdded.copy(status = RecentlyAddedStatus.Error, stationSide = failure.isStationSideFailure())) }
         }
     }
 
@@ -160,8 +199,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { if (it.albumReviews.isLoading(albumId)) it.copy(albumReviews = AlbumReviewsState()) else it }
             throw cancellation
-        } catch (_: Exception) {
-            AlbumReviewsState(albumId, AlbumReviewsStatus.Error)
+        } catch (failure: Exception) {
+            AlbumReviewsState(albumId, AlbumReviewsStatus.Error, stationSide = failure.isStationSideFailure())
         }
         state.update { if (it.albumReviews.isLoading(albumId)) it.copy(albumReviews = loaded) else it }
     }
@@ -192,8 +231,8 @@ internal class NetworkStationExtrasRepository(
             } catch (cancellation: CancellationException) {
                 state.update { it.copy(members = MembersState()) }
                 throw cancellation
-            } catch (_: Exception) {
-                current.copy(status = MembersStatus.Error)
+            } catch (failure: Exception) {
+                current.copy(status = MembersStatus.Error, stationSide = failure.isStationSideFailure())
             }
             state.update { if (it.members.status == MembersStatus.Loading) it.copy(members = loaded) else it }
         }
@@ -215,8 +254,8 @@ internal class NetworkStationExtrasRepository(
             } catch (cancellation: CancellationException) {
                 state.update { it.copy(members = current.copy(query = trimmed, sort = sort)) }
                 throw cancellation
-            } catch (_: Exception) {
-                current.copy(status = MembersStatus.Error, query = trimmed, sort = sort, members = emptyList(), nextStart = null)
+            } catch (failure: Exception) {
+                current.copy(status = MembersStatus.Error, query = trimmed, sort = sort, members = emptyList(), nextStart = null, stationSide = failure.isStationSideFailure())
             }
             state.update { if (it.members.status == MembersStatus.Loading) it.copy(members = loaded) else it }
         }
@@ -263,8 +302,8 @@ internal class NetworkStationExtrasRepository(
         } catch (cancellation: CancellationException) {
             state.update { it.copy(calendar = it.calendar.copy(status = CalendarStatus.Idle)) }
             throw cancellation
-        } catch (_: Exception) {
-            state.update { it.copy(calendar = it.calendar.copy(status = CalendarStatus.Error)) }
+        } catch (failure: Exception) {
+            state.update { it.copy(calendar = it.calendar.copy(status = CalendarStatus.Error, stationSide = failure.isStationSideFailure())) }
         }
     }
 
@@ -287,11 +326,23 @@ internal class NetworkStationExtrasRepository(
         }
     }
 
+    override suspend fun updateProfileDraft(stationId: StationId, profile: EditableProfile) {
+        state(stationId.canonicalized()).update { current ->
+            val edit = current.profileEdit
+            if (edit.status == ProfileEditStatus.Ready || edit.status == ProfileEditStatus.Saved) {
+                current.copy(profileEdit = edit.copy(draft = profile))
+            } else {
+                current
+            }
+        }
+    }
+
     override suspend fun saveProfile(stationId: StationId, profile: EditableProfile) {
         val canonical = stationId.canonicalized()
         val state = state(canonical)
         writeLock(canonical).withLock {
-            val current = state.value.profileEdit
+            // What is being sent stays the draft, so a save that fails keeps it on screen.
+            val current = state.value.profileEdit.copy(draft = profile)
             val form = current.form ?: return
             if (current.status != ProfileEditStatus.Ready && current.status != ProfileEditStatus.Saved) return
             state.update { it.copy(profileEdit = current.copy(status = ProfileEditStatus.Saving, message = null)) }
@@ -304,21 +355,53 @@ internal class NetworkStationExtrasRepository(
                     ProfileEditState(ProfileEditStatus.Ready, kept, "The station kept the profile shown here; not every change was accepted.")
                 }
             } catch (cancellation: CancellationException) {
-                state.update { it.copy(profileEdit = current.copy(status = ProfileEditStatus.Ready)) }
+                state.update {
+                    if (it.profileEdit.status != ProfileEditStatus.Saving) {
+                        it
+                    } else {
+                        it.copy(profileEdit = current.copy(status = ProfileEditStatus.Ready))
+                    }
+                }
                 throw cancellation
             } catch (_: FavoritesAuthenticationRequiredException) {
                 ProfileEditState(ProfileEditStatus.SignInRequired)
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 // The post may have reached the station; the form is shown again so the member can check it.
-                current.copy(status = ProfileEditStatus.Ready, message = "Saving did not complete. Reopen Edit profile to see what the station kept.")
+                val refused = (failure as? StationHttpException)?.let { " The station answered HTTP ${it.status}." }.orEmpty()
+                current.copy(
+                    status = ProfileEditStatus.Ready,
+                    message = "Saving did not complete.$refused Reopen Edit profile to see what the station kept.",
+                )
             }
-            state.update { it.copy(profileEdit = saved) }
+            // A session that ended meanwhile cleared the editor, which stays as that left it.
+            state.update { if (it.profileEdit.status == ProfileEditStatus.Saving) it.copy(profileEdit = saved) else it }
         }
     }
 
     override suspend fun closeProfileEditor(stationId: StationId) {
         state(stationId.canonicalized()).update { current ->
             if (current.profileEdit.status == ProfileEditStatus.Saving) current else current.copy(profileEdit = ProfileEditState())
+        }
+    }
+
+    override suspend fun clearSignedInState(stationId: StationId) {
+        state(stationId.canonicalized()).update {
+            it.copy(profileEdit = ProfileEditState(), memberFavorites = MemberFavoritesState())
+        }
+    }
+
+    override suspend fun expireSignedInState(stationId: StationId) {
+        state(stationId.canonicalized()).update {
+            val edit = it.profileEdit
+            val list = it.memberFavorites
+            it.copy(
+                profileEdit = if (edit.status == ProfileEditStatus.Closed) edit else ProfileEditState(ProfileEditStatus.SignInRequired),
+                memberFavorites = if (list.status == MemberFavoritesStatus.Closed) {
+                    list
+                } else {
+                    MemberFavoritesState(MemberFavoritesStatus.SignInRequired, list.memberName)
+                },
+            )
         }
     }
 
@@ -344,6 +427,9 @@ internal class NetworkStationExtrasRepository(
 
     private fun MemberProfileState.isLoading(name: String) =
         status == MemberProfileStatus.Loading && requestedName == name
+
+    private fun MemberFavoritesState.canLoadMore() =
+        status == MemberFavoritesStatus.Ready && nextPage != null && !loadingMore
 
     private fun MemberFavoritesState.isLoading(name: String) =
         status == MemberFavoritesStatus.Loading && memberName == name

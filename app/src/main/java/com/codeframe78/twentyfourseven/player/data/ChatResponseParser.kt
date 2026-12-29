@@ -7,11 +7,22 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.io.IOException
 import java.net.URI
 
 internal class ChatResponseParser {
-    fun parse(html: String, baseUrl: String): List<ChatMessage> = Jsoup.parse(html, baseUrl)
-        .select(".msg-row")
+    fun parse(html: String, baseUrl: String): List<ChatMessage> {
+        val document = Jsoup.parse(html, baseUrl)
+        val rows = document.select(".msg-row")
+        // A page without rows is an empty chat only if it is the chat page. A maintenance or challenge page
+        // served as 200 must fail, so that the messages already shown are kept.
+        if (rows.isEmpty() && !document.body().hasClass("view") && document.title() != CHAT_PAGE_TITLE) {
+            throw IOException("Station chat page was not recognized")
+        }
+        return parseRows(rows, baseUrl)
+    }
+
+    private fun parseRows(rows: List<Element>, baseUrl: String): List<ChatMessage> = rows
         .take(MAX_MESSAGES)
         .mapNotNull { row ->
             val authorElement = row.children().firstOrNull { element ->
@@ -51,7 +62,13 @@ internal class ChatResponseParser {
             ChatMessagePart.Text(wholeText.replace(WHITESPACE, " ").decodeChatNumericEntities()),
         )
         is Element -> if (tagName() == "img") {
-            chatEmoticonImage(baseUrl)?.let(::listOf).orEmpty()
+            // A picture the app may not load still has words: keep its alt text rather than losing it.
+            listOfNotNull(
+                chatEmoticonImage(baseUrl)
+                    ?: attr("alt").trim()
+                        .takeIf { it.isNotEmpty() && it.length <= MAX_EMOTICON_ALT_CHARACTERS }
+                        ?.let(ChatMessagePart::Text),
+            )
         } else {
             childNodes().flatMap { it.toChatParts(baseUrl) }
         }
@@ -81,6 +98,7 @@ internal class ChatResponseParser {
     }
 
     private companion object {
+        const val CHAT_PAGE_TITLE = "ClearChat View"
         const val MAX_MESSAGES = 50
         const val MAX_AUTHOR_CHARACTERS = 64
         const val MAX_MESSAGE_CHARACTERS = 255
@@ -91,7 +109,7 @@ internal class ChatResponseParser {
 
 /**
  * An `<img>` the station chat may show inline: same origin over HTTPS under one of its ClearChat smiley
- * directories, with bounded alt text (or [fallbackAlt] when the station leaves alt empty, as its picker does).
+ * directories, or one of its station icons under [STATION_ICON_PATH_PREFIX], with bounded alt text (or [fallbackAlt] when the station leaves alt empty, as its picker does).
  */
 internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = null): ChatMessagePart.Emoticon? {
     val alt = attr("alt").trim().ifEmpty { fallbackAlt.orEmpty().trim() }
@@ -103,7 +121,7 @@ internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = n
         resolved.scheme != "https" ||
         !resolved.host.equals(base.host, ignoreCase = true) ||
         resolved.port != base.port ||
-        EMOTICON_PATH_PREFIXES.none { resolved.path.startsWith(it) }
+        !isEmoticonPath(resolved.path)
     ) return null
     val width = declaredEmoticonSize("width")
     val height = declaredEmoticonSize("height")
@@ -116,6 +134,13 @@ internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = n
 
 private fun Element.declaredEmoticonSize(attribute: String): Int? =
     attr(attribute).trim().toIntOrNull()?.takeIf { it in 1..MAX_EMOTICON_SIZE_PX }
+
+private fun isEmoticonPath(path: String): Boolean =
+    EMOTICON_PATH_PREFIXES.any { path.startsWith(it) } || STATION_ICON_PATH.matches(path)
+
+/** The station icons the picker offers as smileys, e.g. `-stationsst-` is `/images/favicons/sst.ico`. */
+private const val STATION_ICON_PATH_PREFIX = "/images/favicons/"
+private val STATION_ICON_PATH = Regex(Regex.escape(STATION_ICON_PATH_PREFIX) + "[A-Za-z0-9_-]+\\.ico")
 
 private const val MAX_EMOTICON_ALT_CHARACTERS = 32
 private const val MAX_EMOTICON_SIZE_PX = 256
@@ -132,18 +157,30 @@ internal val EMOTICON_PATH_PREFIXES = listOf(
  * (whose alt text the module sets to the code itself) or decoded `&#...;` emoji, the words around them must match.
  */
 internal fun ChatMessage.confirmsSubmission(submitted: String): Boolean {
-    val expected = submitted.toSubmittedChatVisibleText()
-    if (messageText == expected || messageText.toSubmittedChatVisibleText() == expected) return true
-    val feedWords = parts.filterIsInstance<ChatMessagePart.Text>().joinToString(" ") { it.value }.chatWords()
-    val decoded = submitted.decodeChatNumericEntities()
+    val expected = submitted.toSubmittedChatVisibleText().withPlainHorns()
+    if (messageText.withPlainHorns() == expected) return true
+    if (messageText.toSubmittedChatVisibleText().withPlainHorns() == expected) return true
+    val feedWords = parts.filterIsInstance<ChatMessagePart.Text>().joinToString(" ") { it.value }
+        .withPlainHorns()
+        .chatWords()
+    val decoded = submitted.decodeChatNumericEntities().withPlainHorns()
     val submittedWords = decoded.replace(PHPBB_EMOTICON_CODE, " ").chatWords()
     if (submittedWords.isNotEmpty()) return feedWords == submittedWords
     // A message of pictures alone has no words to compare, so the same pictures must appear in the same order.
     val codes = PHPBB_EMOTICON_CODE.findAll(decoded).map { it.groupValues[1] }.toList()
     val pictures = parts.filterIsInstance<ChatMessagePart.Emoticon>().map { it.altText.trim('-', ' ') }
     return codes.isNotEmpty() && feedWords.isEmpty() && pictures.size == codes.size &&
-        pictures.zip(codes).all { (picture, code) -> picture.equals(code, ignoreCase = true) }
+        pictures.zip(codes).all { (picture, code) ->
+            picture.equals(code, ignoreCase = true) ||
+                picture.withPlainHorns() == PLAIN_HORNS && code.equals(HORNS_CODE, ignoreCase = true)
+        }
 }
+
+/** The stations list `\m/` as another way to type -handr-, and show that picture's text as `m/`. */
+private fun String.withPlainHorns(): String = replace("\\m/", PLAIN_HORNS)
+
+private const val PLAIN_HORNS = "m/"
+private const val HORNS_CODE = "handr"
 
 private fun String.chatWords(): List<String> = split(Regex("\\s+")).filter(String::isNotEmpty)
 

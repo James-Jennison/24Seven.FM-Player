@@ -23,7 +23,7 @@ fun abuseReportEmailDraft(
     target: AbuseReportTarget,
     submission: AbuseReportSubmission,
 ): PlayerEmailDraft {
-    val stationName = STATION_NAMES[stationId.canonicalized()]
+    val stationName = stationCatalogName(stationId)
         ?: throw IllegalArgumentException("Unsupported station.")
     val reporterName = submission.reporterName.trim().take(MAX_REPORTER_NAME_CHARACTERS)
     val details = submission.optionalDetails.trim().replace(Regex("\\s+"), " ").take(MAX_DETAILS_CHARACTERS)
@@ -63,11 +63,3 @@ private const val MAX_TIMESTAMP_CHARACTERS = 40
 private const val MAX_CONTENT_SNAPSHOT_CHARACTERS = 500
 private const val MAX_DETAILS_CHARACTERS = 500
 private const val MAX_REPORT_BODY_CHARACTERS = 2_000
-
-private val STATION_NAMES = mapOf(
-    StationId("sst") to "StreamingSoundtracks.com",
-    StationId("1980s") to "1980s.FM",
-    StationId("afm") to "Adagio.FM",
-    StationId("dfm") to "Death.FM",
-    StationId("efm") to "Entranced.FM",
-)
