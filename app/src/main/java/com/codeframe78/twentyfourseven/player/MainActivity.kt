@@ -362,6 +362,7 @@ class MainActivity : AppCompatActivity() {
                         onSignOut = viewModel::signOut,
                         onSearchRequests = viewModel::searchRequests,
                         onSuggestRequest = viewModel::suggestRequest,
+                        onLoadMoreRequestResults = viewModel::loadMoreRequestResults,
                         onOpenRequestAlbum = viewModel::openRequestSearchResult,
                         onPrepareRequest = viewModel::prepareSongRequest,
                         onPrepareFavoriteRequest = viewModel::prepareFavoriteRequest,

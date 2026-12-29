@@ -81,6 +81,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.produceState
+import android.os.SystemClock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -305,6 +309,7 @@ internal fun RadioApp(
     stationExtrasActions: StationExtrasActions = StationExtrasActions(),
     albumActions: AlbumActions = AlbumActions(),
     onChatDraftChange: (StationId, String) -> Unit = { _, _ -> },
+    onLoadMoreRequestResults: () -> Unit = {},
 ) {
     val profileOpener = stationExtrasActions.onOpenProfile.takeIf {
         state.selectedStation?.capabilities?.supportsMemberProfiles == true &&
@@ -319,6 +324,7 @@ internal fun RadioApp(
     }
     CompositionLocalProvider(
         LocalStationExtrasActions provides stationExtrasActions,
+        LocalLoadMoreRequestResults provides onLoadMoreRequestResults,
         LocalChatDraftChange provides onChatDraftChange,
         LocalMemberProfileOpener provides profileOpener,
         LocalAlbumOpener provides albumOpener,
@@ -2494,10 +2500,24 @@ private fun ListenerActivitySection(
     if (!station.capabilities.supportsListenerActivity) return
     val activity = state.listenerActivity
     val membershipLabel = membershipLabel(activity?.membershipTier, activity?.rankTitle)
+    // The station states how long is left when the page is read, so the screen counts down from then.
+    val loadedAt = activity?.loadedAtElapsedMillis
+    val now by produceState(SystemClock.elapsedRealtime(), loadedAt) {
+        while (loadedAt != null) {
+            value = SystemClock.elapsedRealtime()
+            delay(15_000L)
+        }
+    }
+    val waitMinutes = activity?.remainingWaitMinutes(now)
     val readinessLabel = when (activity?.requestReadiness) {
         RequestReadiness.Ready -> "Ready to request"
-        RequestReadiness.Waiting -> activity.waitMinutes?.let { if (it == 1) "Wait 1 minute" else "Wait $it minutes" }
-            ?: "Request cooldown active"
+        RequestReadiness.Waiting -> waitMinutes?.let {
+            when (it) {
+                0 -> "Wait time has passed"
+                1 -> "Wait 1 minute"
+                else -> "Wait $it minutes"
+            }
+        } ?: "Request cooldown active"
         RequestReadiness.Unknown, null -> "Not reported by station"
     }
     var showAllRequests by rememberSaveable(station.id.value) { mutableStateOf(false) }
@@ -2549,8 +2569,8 @@ private fun ListenerActivitySection(
                     color = MaterialTheme.colorScheme.error,
                 )
                 else -> {
-                    RequestClockTile(activity.requestReadiness, activity.waitMinutes, readinessLabel)
-                    activity.queuedRequestWaitSeconds?.let { seconds ->
+                    RequestClockTile(activity.requestReadiness, waitMinutes, readinessLabel)
+                    activity.remainingQueuedWaitSeconds(now)?.let { seconds ->
                         ListenerStatusRow("Your queued request", queuedRequestLabel(seconds))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2644,13 +2664,22 @@ private fun RequestClockTile(readiness: RequestReadiness, waitMinutes: Int?, des
     }
     val headline = when (readiness) {
         RequestReadiness.Ready -> "Ready to request"
-        RequestReadiness.Waiting -> waitMinutes?.let { if (it == 1) "Next request in 1 minute" else "Next request in $it minutes" }
-            ?: "Request clock running"
+        RequestReadiness.Waiting -> waitMinutes?.let {
+            when (it) {
+                0 -> "Wait time has passed"
+                1 -> "Next request in 1 minute"
+                else -> "Next request in $it minutes"
+            }
+        } ?: "Request clock running"
         RequestReadiness.Unknown -> "Request clock unavailable"
     }
     val detail = when (readiness) {
         RequestReadiness.Ready -> "You can send a request now."
-        RequestReadiness.Waiting -> "Your request clock is counting down."
+        RequestReadiness.Waiting -> if (waitMinutes == 0) {
+            "Refresh to check whether you can request now."
+        } else {
+            "Your request clock is counting down."
+        }
         RequestReadiness.Unknown -> "The station did not report it."
     }
     StatusTile(
@@ -3021,6 +3050,8 @@ private fun AccountStatusBadge(stationName: String, stationId: StationId, status
     }
 }
 
+private val LocalLoadMoreRequestResults = staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
 private fun SongRequestSection(
     state: MainUiState,
@@ -3136,6 +3167,17 @@ private fun SongRequestSection(
                         }
                     }
                 }
+                if (requests.nextSearchStart != null) {
+                    val shown = requests.searchTotal?.let { "Showing ${results.size} of $it results." }
+                        ?: "Showing the first ${results.size} results."
+                    Footnote("$shown Load more, or narrow your search.")
+                    val loadMore = LocalLoadMoreRequestResults.current
+                    OutlinedButton(
+                        onClick = loadMore,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("library_search_load_more"),
+                    ) { Text("Load more results") }
+                }
             }
 
             requests?.tracks?.takeIf { it.isNotEmpty() }?.let { tracks ->
@@ -3183,8 +3225,7 @@ private fun RequestResultDialog(
     onDismiss: () -> Unit,
 ) {
     val requests = state.requests ?: return
-    val error = requests.errorMessage
-    val message = error ?: requests.notice ?: return
+    val message = requests.requestResultMessage ?: return
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Request status") },

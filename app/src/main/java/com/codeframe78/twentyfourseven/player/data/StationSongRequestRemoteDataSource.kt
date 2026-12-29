@@ -61,8 +61,20 @@ internal class StationRequestQueueVerifier(
     }.getOrElse { RequestQueueVerification.Unavailable }
 }
 
+/** One page of search results. [nextStart] is null on the last page. */
+internal data class RequestSearchPage(
+    val results: List<RequestSearchResult>,
+    val totalResults: Int? = null,
+    val nextStart: Int? = null,
+)
+
 internal interface SongRequestRemoteDataSource {
-    suspend fun search(stationId: StationId, query: String, field: RequestSearchField): List<RequestSearchResult>
+    suspend fun search(
+        stationId: StationId,
+        query: String,
+        field: RequestSearchField,
+        start: Int = 1,
+    ): RequestSearchPage
     suspend fun loadArtistAlbums(stationId: StationId, artistName: String): List<RequestSearchResult>
     suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode): RequestAlbum
     suspend fun loadAlbum(stationId: StationId, albumId: String): RequestAlbum
@@ -82,11 +94,15 @@ internal class StationSongRequestRemoteDataSource(
         stationId: StationId,
         query: String,
         field: RequestSearchField,
-    ): List<RequestSearchResult> = withContext(Dispatchers.IO) {
+        start: Int,
+    ): RequestSearchPage = withContext(Dispatchers.IO) {
+        require(start >= 1) { "Invalid result offset" }
         val origin = origin(stationId)
-        val path = "/modules.php?name=Requests&searchfor=1&searchpgstart=1" +
+        val path = "/modules.php?name=Requests&searchfor=1&searchpgstart=$start" +
             "&searchby=${encode(field.wireValue)}&searchtext=${encode(query)}&search=Search"
-        parser.parseSearch(request(stationId, URI(origin).resolve(path), authenticated = false).html, origin)
+        val html = request(stationId, URI(origin).resolve(path), authenticated = false).html
+        val paging = parser.parsePaging(html, origin, start)
+        RequestSearchPage(parser.parseSearch(html, origin), paging.totalResults, paging.nextStart)
     }
 
     override suspend fun loadArtistAlbums(
@@ -279,11 +295,12 @@ internal class StationSongRequestRemoteDataSource(
         .toMap()
 
     /**
-     * The words of a reply without the now-playing header's figures. Since the stations' November 2026 redesign every
-     * page's header carries a "Request Wait 20m" figure, the station-wide wait, which is not part of the reply.
+     * The words of a reply without the page's standing text. Since the stations' November 2026 redesign every page's
+     * header carries a "Request Wait 20m" figure, the station-wide wait, and the request page states the member waits
+     * and, in its guidelines, "not already in the queue". None of that is part of the reply.
      */
     private fun replyText(html: String): String =
-        Jsoup.parse(html).also { it.select(HEADER_FIGURES).remove() }.text().replace(Regex("\\s+"), " ").trim()
+        Jsoup.parse(html).also { it.select(STANDING_PAGE_TEXT).remove() }.text().replace(Regex("\\s+"), " ").trim()
 
     private fun classifySubmission(
         html: String,
@@ -470,7 +487,8 @@ internal class StationSongRequestRemoteDataSource(
         val NUMERIC_ID = Regex("\\d{1,20}")
         val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         const val WAIT_REJECTION = "(?:request\\s+wait|cooldown|too soon to request|request limit)"
-        const val HEADER_FIGURES = "section.np-header .np-stat"
+        const val STANDING_PAGE_TEXT = "section.np-header .np-stat, section.requests-intro, " +
+            "section.requests-guidelines, section.requests-library-stats"
         val REJECTION_PATTERNS = listOf(
             Regex("request failed", RegexOption.IGNORE_CASE),
             Regex("played recently", RegexOption.IGNORE_CASE),

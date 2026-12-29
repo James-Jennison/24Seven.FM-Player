@@ -18,7 +18,11 @@ import com.codeframe78.twentyfourseven.player.domain.ListenerActivityState
 import com.codeframe78.twentyfourseven.player.domain.MembershipTier
 import com.codeframe78.twentyfourseven.player.domain.RequestConfirmationContext
 import com.codeframe78.twentyfourseven.player.domain.RequestReadiness
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkSongRequestRepositoryTest {
     @Test
     fun `search and album browsing are user initiated`() = runTest {
@@ -348,6 +353,95 @@ class NetworkSongRequestRepositoryTest {
         assertEquals("Request accepted", repository.observeRequests(stationId).first().notice)
     }
 
+    @Test
+    fun `cancel while sending neither waits nor hides the outcome`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeRemote().apply { submitGate = gate }
+        val repository = NetworkSongRequestRepository(remote)
+        repository.openSearchResult(stationId, albumTarget)
+        repository.prepareRequest(stationId, "12345", "Test Listener")
+        val sending = launch { repository.confirmAsTestListener(stationId, readyQueue) }
+        runCurrent()
+
+        val cancelling = launch { repository.cancelRequest(stationId) }
+        runCurrent()
+
+        assertTrue(cancelling.isCompleted)
+        assertEquals("12345", repository.observeRequests(stationId).first().pendingRequest?.songId)
+        gate.complete(Unit)
+        sending.join()
+        val state = repository.observeRequests(stationId).first()
+        assertEquals("Request accepted", state.notice)
+        assertEquals("Request accepted", state.requestResultMessage)
+    }
+
+    @Test
+    fun `cancel does not wait for a search in flight`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeRemote().apply { searchGate = gate }
+        val repository = NetworkSongRequestRepository(remote)
+        val searching = launch { repository.search(stationId, "Example", RequestSearchField.Title) }
+        runCurrent()
+
+        val cancelling = launch { repository.cancelRequest(stationId) }
+        runCurrent()
+
+        assertTrue(cancelling.isCompleted)
+        gate.complete(Unit)
+        searching.join()
+    }
+
+    @Test
+    fun `further pages are added to the results until none are left`() = runTest {
+        fun result(id: String) = RequestSearchResult(RequestSearchTarget.Album(id), id)
+        val remote = FakeRemote().apply {
+            searchPages = mapOf(
+                1 to RequestSearchPage(listOf(result("A"), result("B")), totalResults = 3, nextStart = 97),
+                97 to RequestSearchPage(listOf(result("B"), result("C")), totalResults = 3),
+            )
+        }
+        val repository = NetworkSongRequestRepository(remote)
+        repository.search(stationId, "Example", RequestSearchField.Title)
+        assertEquals(97, repository.observeRequests(stationId).first().nextSearchStart)
+        assertEquals(3, repository.observeRequests(stationId).first().searchTotal)
+
+        remote.searchFailure = IOException("offline")
+        repository.loadMoreResults(stationId)
+        val failed = repository.observeRequests(stationId).first()
+        assertEquals(listOf("A", "B"), failed.searchResults.map { it.title })
+        assertEquals(97, failed.nextSearchStart)
+        assertEquals("Could not load more results right now.", failed.errorMessage)
+        assertNull(failed.requestResultMessage)
+
+        remote.searchFailure = null
+        repository.loadMoreResults(stationId)
+        repository.loadMoreResults(stationId)
+
+        val state = repository.observeRequests(stationId).first()
+        assertEquals(listOf("A", "B", "C"), state.searchResults.map { it.title })
+        assertNull(state.nextSearchStart)
+        assertNull(state.errorMessage)
+        assertEquals(listOf(1, 97, 97), remote.requestedStarts)
+    }
+
+    @Test
+    fun `search messages are not announced as a request result`() = runTest {
+        val remote = FakeRemote().apply { searchPages = mapOf(1 to RequestSearchPage(emptyList())) }
+        val repository = NetworkSongRequestRepository(remote)
+
+        repository.search(stationId, "  ", RequestSearchField.Title)
+        assertEquals("Enter something to search for.", repository.observeRequests(stationId).first().errorMessage)
+        assertNull(repository.observeRequests(stationId).first().requestResultMessage)
+
+        repository.search(stationId, "Nothing", RequestSearchField.Title)
+        assertEquals("No matching library results were found.", repository.observeRequests(stationId).first().notice)
+        assertNull(repository.observeRequests(stationId).first().requestResultMessage)
+
+        remote.searchFailure = IOException("offline")
+        repository.search(stationId, "Nothing", RequestSearchField.Title)
+        assertNull(repository.observeRequests(stationId).first().requestResultMessage)
+    }
+
     private class FakeRemote : SongRequestRemoteDataSource {
         var searchCalls = 0
         var albumCalls = 0
@@ -363,16 +457,30 @@ class NetworkSongRequestRepositoryTest {
         var submitResult: RequestSubmissionResult = RequestSubmissionResult.Submitted("Request accepted")
         var changeTitleAfterFirstLoad = false
 
-        override suspend fun search(stationId: StationId, query: String, field: RequestSearchField): List<RequestSearchResult> {
+        var searchPages: Map<Int, RequestSearchPage> = emptyMap()
+        val requestedStarts = mutableListOf<Int>()
+        var searchGate: CompletableDeferred<Unit>? = null
+        var submitGate: CompletableDeferred<Unit>? = null
+        var searchFailure: Throwable? = null
+
+        override suspend fun search(
+            stationId: StationId,
+            query: String,
+            field: RequestSearchField,
+            start: Int,
+        ): RequestSearchPage {
             searchCalls++
-            return listOf(
+            requestedStarts += start
+            searchGate?.await()
+            searchFailure?.let { throw it }
+            return searchPages[start] ?: RequestSearchPage(listOf(
                 RequestSearchResult(
                     target = albumTarget,
                     title = "Example track",
                     subtitle = "Example album",
                     year = "2004",
                 ),
-            )
+            ))
         }
 
         override suspend fun loadArtistAlbums(
@@ -425,6 +533,7 @@ class NetworkSongRequestRepositoryTest {
         ): RequestSubmissionResult {
             submitCalls++
             lastMessage = message
+            submitGate?.await()
             submitFailure?.let { throw it }
             return submitResult
         }

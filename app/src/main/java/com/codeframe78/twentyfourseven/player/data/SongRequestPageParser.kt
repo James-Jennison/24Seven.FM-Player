@@ -8,12 +8,17 @@ import com.codeframe78.twentyfourseven.player.domain.classifyStationRequestAvail
 import org.jsoup.Jsoup
 import java.net.URI
 
+/** What a results page's pager says: how many matches the station found, and where its next page starts. */
+internal data class SearchPaging(val totalResults: Int?, val nextStart: Int?)
+
 internal data class RequestAlbum(val title: String?, val tracks: List<RequestableTrack>)
 
 internal class SongRequestPageParser {
     fun parseSearch(html: String, origin: String): List<RequestSearchResult> {
         val expected = URI(origin)
         return Jsoup.parse(html, origin).select("tr").mapNotNull { row ->
+            // A row that holds a table is page layout. Its links and cells belong to the rows inside it.
+            if (row.selectFirst("table") != null) return@mapNotNull null
             val albumLinks = row.select("a[href]").filter { link ->
                 val uri = runCatching { URI(link.absUrl("href")) }.getOrNull() ?: return@filter false
                 uri.scheme == "https" && uri.host.equals(expected.host, true) &&
@@ -56,6 +61,28 @@ internal class SongRequestPageParser {
                 subtitle = genre,
             )
         }.distinctBy { listOf(it.target, it.title, it.subtitle) }.take(MAX_RESULTS)
+    }
+
+    /**
+     * The pager above and below a result table reads "2074 tracks in 22 pages" and links the other pages by the
+     * result they start at. The step differs by search type, so the next start is taken from those links.
+     */
+    fun parsePaging(html: String, origin: String, currentStart: Int): SearchPaging {
+        val expected = URI(origin)
+        val pageLinks = Jsoup.parse(html, origin).select("a[href*=searchpgstart]").mapNotNull { link ->
+            val uri = runCatching { URI(link.absUrl("href")) }.getOrNull()?.takeIf {
+                it.scheme == "https" && it.host.equals(expected.host, true) && queryValue(it, "name") == "Requests"
+            } ?: return@mapNotNull null
+            val start = queryValue(uri, "searchpgstart")?.toIntOrNull() ?: return@mapNotNull null
+            start to link
+        }
+        val nextStart = pageLinks.map { it.first }
+            .filter { it > currentStart && it <= MAX_SEARCH_START }
+            .minOrNull()
+        val total = pageLinks.firstNotNullOfOrNull { (_, link) ->
+            link.parent()?.text()?.let(RESULT_COUNT::find)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+        }
+        return SearchPaging(total, nextStart)
     }
 
     fun parseAlbum(html: String, origin: String, expectedAlbumId: String): RequestAlbum {
@@ -184,7 +211,10 @@ internal class SongRequestPageParser {
         val NUMERIC_ID = Regex("\\d+")
         val LEADING_TRACK_NUMBER = Regex("^\\d+\\.\\s*")
         val TRAILING_DURATION = Regex("\\s*\\(\\d{1,2}:\\d{2}\\)\\s*$")
-        const val MAX_RESULTS = 100
+        // A results page holds under 100 rows, but an artist's album list is one unpaged page that can hold more.
+        const val MAX_RESULTS = 500
+        const val MAX_SEARCH_START = 1_000_000
+        val RESULT_COUNT = Regex("([\\d,]+) [A-Za-z]+ in [\\d,]+ pages?")
         const val MAX_TRACKS = 250
         const val MAX_ARTIST_NAME_LENGTH = 200
     }

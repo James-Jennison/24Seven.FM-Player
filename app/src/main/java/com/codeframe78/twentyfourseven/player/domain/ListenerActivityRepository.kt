@@ -29,7 +29,23 @@ data class ListenerActivityState(
     val rankTitle: String? = null,
     /** Seconds until the listener's earliest queued request should start, when one is queued. */
     val queuedRequestWaitSeconds: Int? = null,
-)
+    /** The device's monotonic clock when this was read, so the waits above can be counted down from it. */
+    val loadedAtElapsedMillis: Long? = null,
+) {
+    /** The request wait left at [nowElapsedMillis], in whole minutes; zero once the reported wait has passed. */
+    fun remainingWaitMinutes(nowElapsedMillis: Long): Int? = waitMinutes?.let { reported ->
+        (reported - ageMillis(nowElapsedMillis) / 60_000L).coerceAtLeast(0L).toInt()
+    }
+
+    /** Seconds until the queued request should start, or null once that time is more than a minute past. */
+    fun remainingQueuedWaitSeconds(nowElapsedMillis: Long): Int? = queuedRequestWaitSeconds?.let { reported ->
+        val left = reported - ageMillis(nowElapsedMillis) / 1_000L
+        if (left < -60L) null else left.coerceAtLeast(0L).toInt()
+    }
+
+    private fun ageMillis(nowElapsedMillis: Long): Long =
+        loadedAtElapsedMillis?.let { (nowElapsedMillis - it).coerceAtLeast(0L) } ?: 0L
+}
 
 interface ListenerActivityRepository {
     fun observeActivity(stationId: StationId): Flow<ListenerActivityState>

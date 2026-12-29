@@ -526,12 +526,20 @@ class MainViewModel(
                 if (
                     station.capabilities.supportsListenerActivity &&
                     auth.observeAuth(station.id).first().status == AuthStatus.SignedIn &&
-                    listenerActivity.observeActivity(station.id).first().status == ListenerActivityLoadStatus.Idle
+                    isStale(listenerActivity.observeActivity(station.id).first())
                 ) {
                     listenerActivity.refresh(station.id)
                 }
             }
         }
+    }
+
+    /** Request activity is read again on returning to More once it has had time to change. */
+    private fun isStale(activity: ListenerActivityState): Boolean = when (activity.status) {
+        ListenerActivityLoadStatus.Loading -> false
+        ListenerActivityLoadStatus.Idle, ListenerActivityLoadStatus.Error -> true
+        ListenerActivityLoadStatus.Ready -> activity.loadedAtElapsedMillis
+            ?.let { elapsedRealtimeMillis() - it >= LISTENER_ACTIVITY_MAX_AGE_MILLIS } ?: true
     }
 
     fun refreshQueue() = viewModelScope.launch {
@@ -921,6 +929,10 @@ class MainViewModel(
         requests.suggest(stations.observeSelectedStation().first().id, mode)
     }
 
+    fun loadMoreRequestResults() = viewModelScope.launch {
+        requests.loadMoreResults(stations.observeSelectedStation().first().id)
+    }
+
     fun openRequestSearchResult(target: RequestSearchTarget) = viewModelScope.launch {
         requests.openSearchResult(stations.observeSelectedStation().first().id, target)
     }
@@ -967,6 +979,13 @@ class MainViewModel(
             ),
             message,
         )
+        // The request clock and the request history have just changed. Read them alongside the Queue.
+        if (
+            station.capabilities.supportsListenerActivity &&
+            auth.observeAuth(stationId).first().status == AuthStatus.SignedIn
+        ) {
+            launch { listenerActivity.refresh(stationId) }
+        }
         queue.refresh(stationId)
     }
 
@@ -1010,6 +1029,7 @@ class MainViewModel(
     }
 
     private companion object {
+        const val LISTENER_ACTIVITY_MAX_AGE_MILLIS = 60_000L
         const val CHAT_DRAFT_KEY_PREFIX = "chat_draft_"
         const val ON_AIR_STALE_AFTER_MILLIS = 60_000L
         val ALBUM_ID = Regex("[A-Za-z0-9_.-]{1,64}")

@@ -132,6 +132,8 @@ class AppContainer(application: Application) {
     )
     val listenerActivityRepository: ListenerActivityRepository = NetworkListenerActivityRepository(
         StationListenerActivityRemoteDataSource(sessionStore = authSessionStore, sessions = authSessions),
+        // The same clock the screen counts the request wait down with; it keeps running while the device sleeps.
+        elapsedRealtimeMillis = android.os.SystemClock::elapsedRealtime,
     )
     val trackActionsRepository: TrackActionsRepository = NetworkTrackActionsRepository(
         StationTrackActionsRemoteDataSource(stationPages),

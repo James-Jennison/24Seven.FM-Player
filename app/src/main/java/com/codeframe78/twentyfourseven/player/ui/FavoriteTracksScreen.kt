@@ -304,8 +304,8 @@ internal fun FavoriteTracksScreen(
         }
 
         FavoriteRequestFeedback(
-            notice = state.requests?.notice,
-            errorMessage = state.requests?.errorMessage,
+            notice = state.requests?.takeUnless { it.browseMessage }?.notice,
+            errorMessage = state.requests?.takeUnless { it.browseMessage }?.errorMessage,
             onDismiss = onCancelRequest,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

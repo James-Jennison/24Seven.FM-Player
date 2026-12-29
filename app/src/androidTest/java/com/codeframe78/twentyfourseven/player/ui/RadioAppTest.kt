@@ -93,6 +93,11 @@ import com.codeframe78.twentyfourseven.player.domain.RequestReadiness
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
+import com.codeframe78.twentyfourseven.player.domain.RequestSearchResult
+import com.codeframe78.twentyfourseven.player.domain.RequestSearchTarget
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
@@ -1562,6 +1567,81 @@ class RadioAppTest {
             assertEquals(listOf("12345"), prepared)
             assertEquals(listOf("Enjoy this one"), confirmedMessages)
         }
+    }
+
+    @Test
+    fun requestMessageSurvivesRecreationAndCancelIsDisabledWhileSending() {
+        val track = RequestableTrack("ALBUM_1", "12345", "Requestable track", "Composer", "3:21", true)
+        val requestStation = station.copy(
+            capabilities = StationCapabilities(supportsRequests = true, supportsRequestMessages = true),
+        )
+        var status by mutableStateOf(SongRequestLoadStatus.Ready)
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            MaterialTheme {
+                RequestConfirmationDialog(
+                    state = sampleState().copy(
+                        selectedStation = requestStation,
+                        auth = AuthState(requestStation.id, AuthStatus.SignedIn, "Listener"),
+                        requests = SongRequestState(
+                            requestStation.id,
+                            status,
+                            tracks = listOf(track),
+                            pendingRequest = PreparedSongRequest(requestStation.id, "Listener", track),
+                        ),
+                    ),
+                    onCancelRequest = {},
+                    onConfirmRequest = {},
+                    onReviewTerms = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Message (optional)").performTextInput("Enjoy this one")
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("14/80").assertExists()
+        composeRule.onNodeWithText("Cancel").assertIsEnabled()
+
+        composeRule.runOnUiThread { status = SongRequestLoadStatus.Submitting }
+        composeRule.onNodeWithText("Cancel").assertIsNotEnabled()
+    }
+
+    @Test
+    fun searchMessageStaysInlineAndMoreResultsCanBeLoaded() {
+        var loads = 0
+        composeRule.setContent {
+            MaterialTheme {
+                RadioApp(
+                    state = sampleState().copy(
+                        destination = MainDestination.More,
+                        selectedStation = station.copy(capabilities = StationCapabilities(supportsRequests = true)),
+                        requests = SongRequestState(
+                            station.id,
+                            SongRequestLoadStatus.Ready,
+                            searchResults = listOf(
+                                RequestSearchResult(RequestSearchTarget.Album("ALBUM_1"), "Example album"),
+                            ),
+                            searchTotal = 248,
+                            nextSearchStart = 97,
+                            errorMessage = "Could not load more results right now.",
+                            browseMessage = true,
+                        ),
+                    ),
+                    onSelectStation = {},
+                    onSelectDestination = {},
+                    onPlay = {},
+                    onPause = {},
+                    onStop = {},
+                    onRefreshQueue = {},
+                    onLoadMoreRequestResults = { loads++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Request status").assertDoesNotExist()
+        composeRule.onNodeWithTag("more_song_requests").performScrollTo().performClick()
+        composeRule.onNodeWithTag("library_search_load_more").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(1, loads) }
     }
 
     @Test

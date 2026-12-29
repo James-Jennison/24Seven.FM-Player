@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class NetworkListenerActivityRepository(
     private val remote: ListenerActivityRemoteDataSource,
+    private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ListenerActivityRepository {
     private val states = ConcurrentHashMap<StationId, MutableStateFlow<ListenerActivityState>>()
     private val locks = ConcurrentHashMap<StationId, Mutex>()
@@ -34,6 +35,7 @@ internal class NetworkListenerActivityRepository(
                         recentRequests = snapshot.recentRequests,
                         rankTitle = snapshot.rankTitle,
                         queuedRequestWaitSeconds = snapshot.queuedRequestWaitSeconds,
+                        loadedAtElapsedMillis = elapsedRealtimeMillis(),
                     )
                 }
             }

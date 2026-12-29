@@ -17,6 +17,7 @@ import com.codeframe78.twentyfourseven.player.domain.RequestConfirmationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -35,16 +36,60 @@ internal class NetworkSongRequestRepository(
         lock(stationId).withLock {
             val normalized = query.trim()
             if (normalized.isBlank()) {
-                state(stationId).value = state(stationId).value.copy(errorMessage = "Enter something to search for.")
+                update(stationId) {
+                    it.copy(errorMessage = "Enter something to search for.", notice = null, browseMessage = true)
+                }
                 return@withLock
             }
-            update(stationId) { it.copy(status = SongRequestLoadStatus.Loading, query = normalized, searchField = field, errorMessage = null, notice = null, pendingRequest = null) }
+            update(stationId) { it.copy(status = SongRequestLoadStatus.Loading, query = normalized, searchField = field, errorMessage = null, notice = null, pendingRequest = null, browseMessage = true, searchTotal = null, nextSearchStart = null) }
             runCatching { remote.search(stationId, normalized, field) }
-                .onSuccess { results ->
-                    update(stationId) { it.copy(status = SongRequestLoadStatus.Ready, searchResults = results, tracks = emptyList(), albumTitle = null, errorMessage = null, notice = if (results.isEmpty()) "No matching library results were found." else null) }
+                .onSuccess { page ->
+                    update(stationId) {
+                        it.copy(
+                            status = SongRequestLoadStatus.Ready,
+                            searchResults = page.results,
+                            searchTotal = page.totalResults,
+                            nextSearchStart = page.nextStart,
+                            tracks = emptyList(),
+                            albumTitle = null,
+                            errorMessage = null,
+                            notice = if (page.results.isEmpty()) "No matching library results were found." else null,
+                        )
+                    }
                 }
                 .onFailure { failure(stationId, "Could not search this station right now.") }
         }
+
+    override suspend fun loadMoreResults(stationId: StationId): Unit = lock(stationId).withLock {
+        val current = state(stationId).value
+        val start = current.nextSearchStart ?: return@withLock
+        update(stationId) {
+            it.copy(
+                status = SongRequestLoadStatus.Loading,
+                errorMessage = null,
+                notice = null,
+                pendingRequest = null,
+                browseMessage = true,
+            )
+        }
+        runCatching { remote.search(stationId, current.query, current.searchField, start) }
+            .onSuccess { page ->
+                update(stationId) {
+                    it.copy(
+                        status = SongRequestLoadStatus.Ready,
+                        searchResults = (it.searchResults + page.results).distinct(),
+                        searchTotal = page.totalResults ?: it.searchTotal,
+                        nextSearchStart = page.nextStart?.takeIf { next -> next > start },
+                    )
+                }
+            }
+            .onFailure {
+                // The results already shown stay, and the same page can be asked for again.
+                update(stationId) {
+                    it.copy(status = SongRequestLoadStatus.Ready, errorMessage = "Could not load more results right now.")
+                }
+            }
+    }
 
     override suspend fun openSearchResult(stationId: StationId, target: RequestSearchTarget): Unit =
         lock(stationId).withLock {
@@ -60,6 +105,7 @@ internal class NetworkSongRequestRepository(
                             errorMessage = null,
                             notice = null,
                             pendingRequest = null,
+                            browseMessage = true,
                         )
                     }
                     runCatching { remote.loadAlbum(stationId, target.albumId) }
@@ -68,6 +114,8 @@ internal class NetworkSongRequestRepository(
                                 it.copy(
                                     status = SongRequestLoadStatus.Ready,
                                     searchResults = emptyList(),
+                                    searchTotal = null,
+                                    nextSearchStart = null,
                                     albumTitle = knownAlbumTitle ?: album.title,
                                     tracks = album.tracks,
                                     errorMessage = null,
@@ -92,6 +140,9 @@ internal class NetworkSongRequestRepository(
                             errorMessage = null,
                             notice = null,
                             pendingRequest = null,
+                            browseMessage = true,
+                            searchTotal = null,
+                            nextSearchStart = null,
                         )
                     }
                     runCatching { remote.loadArtistAlbums(stationId, target.artistName) }
@@ -125,6 +176,9 @@ internal class NetworkSongRequestRepository(
                     errorMessage = null,
                     notice = null,
                     pendingRequest = null,
+                    browseMessage = true,
+                    searchTotal = null,
+                    nextSearchStart = null,
                 )
             }
             runCatching { remote.suggest(stationId, mode) }
@@ -155,8 +209,14 @@ internal class NetworkSongRequestRepository(
             prepare(stationId, track, accountDisplayName)
         }
 
-    override suspend fun cancelRequest(stationId: StationId) = lock(stationId).withLock {
-        update(stationId) { it.copy(pendingRequest = null, errorMessage = null, notice = null) }
+    // Deliberately outside the station lock: that lock is held across network calls, and switching station or
+    // closing a dialog must not wait for them.
+    override suspend fun cancelRequest(stationId: StationId) = update(stationId) {
+        if (it.status == SongRequestLoadStatus.Submitting) {
+            it
+        } else {
+            it.copy(pendingRequest = null, errorMessage = null, notice = null)
+        }
     }
 
     override suspend fun clear(stationId: StationId) = lock(stationId).withLock {
@@ -172,7 +232,7 @@ internal class NetworkSongRequestRepository(
             unavailable(stationId, contextRejection.rejectionMessage())
             return@withLock
         }
-        update(stationId) { it.copy(status = SongRequestLoadStatus.Submitting, errorMessage = null, notice = null) }
+        update(stationId) { it.copy(status = SongRequestLoadStatus.Submitting, errorMessage = null, notice = null, browseMessage = false) }
         // The track list that exposed the Request action is the last station-provided
         // availability. Re-loading it here adds latency and cannot supersede the request
         // handler, which is the only authority that can accept or reject the request.
@@ -240,10 +300,10 @@ internal class NetworkSongRequestRepository(
 
     private fun lock(stationId: StationId) = locks.getOrPut(stationId, ::Mutex)
     private fun update(stationId: StationId, transform: (SongRequestState) -> SongRequestState) {
-        state(stationId).value = transform(state(stationId).value)
+        state(stationId).update(transform)
     }
     private fun failure(stationId: StationId, message: String) = update(stationId) {
-        it.copy(status = SongRequestLoadStatus.Error, pendingRequest = null, errorMessage = message)
+        it.copy(status = SongRequestLoadStatus.Error, pendingRequest = null, errorMessage = message, browseMessage = true)
     }
 
     private fun prepare(stationId: StationId, track: com.codeframe78.twentyfourseven.player.domain.RequestableTrack, accountDisplayName: String) {
@@ -285,7 +345,7 @@ internal class NetworkSongRequestRepository(
     }
 
     private fun unavailable(stationId: StationId, message: String) = update(stationId) {
-        it.copy(status = SongRequestLoadStatus.Ready, pendingRequest = null, errorMessage = message)
+        it.copy(status = SongRequestLoadStatus.Ready, pendingRequest = null, errorMessage = message, browseMessage = false)
     }
 
     private fun confirmationFailureDetail(failure: Throwable): String = when {

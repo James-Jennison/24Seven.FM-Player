@@ -3,6 +3,9 @@ package com.codeframe78.twentyfourseven.player.ui
 import com.codeframe78.twentyfourseven.player.data.BootstrapStationRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryStationPreferencesRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryCommunitySafetyRepository
+import com.codeframe78.twentyfourseven.player.data.NetworkSongRequestRepository
+import com.codeframe78.twentyfourseven.player.data.RequestSearchPage
+import com.codeframe78.twentyfourseven.player.data.SongRequestRemoteDataSource
 import com.codeframe78.twentyfourseven.player.data.UnavailableAuthRepository
 import com.codeframe78.twentyfourseven.player.data.UnavailableChatRepository
 import com.codeframe78.twentyfourseven.player.data.UnavailableSongRequestRepository
@@ -471,7 +474,7 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         assertEquals(stationId, queue.refreshedStation)
-        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+        assertEquals(listOf(stationId), activity.refreshedStations)
         assertEquals(stationId, requests.confirmedStation)
         assertEquals("One request", requests.confirmedMessage)
         assertEquals(AuthStatus.SignedIn, requests.confirmedContext?.auth?.status)
@@ -941,6 +944,82 @@ class MainViewModelTest {
         assertEquals(MainDestination.Queue, viewModel.uiState.value.destination)
     }
 
+    @Test
+    fun `returning to More reads request activity again once it has aged`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        var now = 100_000L
+        val auth = FakeAuthRepository().apply { emit(AuthState(stationId, AuthStatus.SignedIn, "Listener")) }
+        val activity = FakeListenerActivityRepository().apply {
+            emit(ListenerActivityState(stationId, ListenerActivityLoadStatus.Ready, loadedAtElapsedMillis = now))
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            activity,
+            enabledSafetyRepository(),
+            elapsedRealtimeMillis = { now },
+        )
+
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+
+        now += 60_000L
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(listOf(stationId), activity.refreshedStations)
+    }
+
+    @Test
+    fun `switching station does not wait for a search in flight`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val remote = object : SongRequestRemoteDataSource {
+            override suspend fun search(
+                stationId: StationId,
+                query: String,
+                field: RequestSearchField,
+                start: Int,
+            ): RequestSearchPage {
+                gate.await()
+                return RequestSearchPage(emptyList())
+            }
+
+            override suspend fun loadArtistAlbums(stationId: StationId, artistName: String) = error("unused")
+            override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode) = error("unused")
+            override suspend fun loadAlbum(stationId: StationId, albumId: String) = error("unused")
+            override suspend fun submit(stationId: StationId, track: RequestableTrack, message: String) = error("unused")
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            UnavailableChatRepository(),
+            NetworkSongRequestRepository(remote),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+        viewModel.searchRequests("Example", RequestSearchField.Title)
+        runCurrent()
+
+        viewModel.selectStation(StationId("afm"))
+        runCurrent()
+
+        assertEquals(StationId("afm"), viewModel.uiState.value.selectedStation?.id)
+        gate.complete(Unit)
+        advanceUntilIdle()
+    }
+
     private class FakeNowPlayingDetails(private val current: NowPlayingState?) : NowPlayingDetailsRepository {
         val requests = mutableListOf<StationId>()
 
@@ -1169,6 +1248,7 @@ class MainViewModelTest {
             states.getOrPut(stationId) { MutableStateFlow(SongRequestState(stationId)) }
 
         override suspend fun search(stationId: StationId, query: String, field: RequestSearchField) = Unit
+        override suspend fun loadMoreResults(stationId: StationId) = Unit
         override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode) = Unit
         val openedTargets = mutableListOf<RequestSearchTarget>()
 
