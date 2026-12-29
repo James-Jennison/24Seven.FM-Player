@@ -332,7 +332,11 @@ class RadioPlaybackService : MediaLibraryService() {
                 cancel
             },
             elapsedRealtimeMillis = SystemClock::elapsedRealtime,
-            isOtherAudioActive = { getSystemService(AudioManager::class.java).isMusicActive },
+            isOtherAudioActive = {
+                // A call counts too: opening the stream during one is refused audio focus and leaves it paused.
+                val audio = getSystemService(AudioManager::class.java)
+                audio.isMusicActive || audio.mode != AudioManager.MODE_NORMAL
+            },
             onPhaseChanged = {
                 publishSessionExtras()
                 sessionPlayer.refresh()
