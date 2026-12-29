@@ -31,6 +31,6 @@ class StationVoiceQueryTest {
     fun `an empty or unmatched request plays the selected station`() {
         assertEquals("dfm", station(""))
         assertEquals("dfm", station("play music on 24Seven"))
-        assertEquals("sst", station("jazz", selected = null))
+        assertEquals(stations.first().id.value, station("jazz", selected = null))
     }
 }
