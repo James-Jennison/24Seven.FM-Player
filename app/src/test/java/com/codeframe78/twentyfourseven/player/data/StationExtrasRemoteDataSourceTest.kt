@@ -85,7 +85,7 @@ class StationExtrasRemoteDataSourceTest {
     }
 
     private fun shortenedOnlineNames(count: Int) = "<b><u>Online Now:</u></b><br>" + (1..count).joinToString("") {
-        "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=$it'><font class='nick'>LongName$it...</font></a><br>"
+        "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=$it'><font class='nick'>LongMemberName$it...</font></a><br>"
     }
 
     @Test
