@@ -355,7 +355,13 @@ internal class NetworkStationExtrasRepository(
                     ProfileEditState(ProfileEditStatus.Ready, kept, "The station kept the profile shown here; not every change was accepted.")
                 }
             } catch (cancellation: CancellationException) {
-                state.update { it.copy(profileEdit = current.copy(status = ProfileEditStatus.Ready)) }
+                state.update {
+                    if (it.profileEdit.status != ProfileEditStatus.Saving) {
+                        it
+                    } else {
+                        it.copy(profileEdit = current.copy(status = ProfileEditStatus.Ready))
+                    }
+                }
                 throw cancellation
             } catch (_: FavoritesAuthenticationRequiredException) {
                 ProfileEditState(ProfileEditStatus.SignInRequired)
@@ -367,13 +373,20 @@ internal class NetworkStationExtrasRepository(
                     message = "Saving did not complete.$refused Reopen Edit profile to see what the station kept.",
                 )
             }
-            state.update { it.copy(profileEdit = saved) }
+            // A session that ended meanwhile cleared the editor, which stays cleared.
+            state.update { if (it.profileEdit.status == ProfileEditStatus.Saving) it.copy(profileEdit = saved) else it }
         }
     }
 
     override suspend fun closeProfileEditor(stationId: StationId) {
         state(stationId.canonicalized()).update { current ->
             if (current.profileEdit.status == ProfileEditStatus.Saving) current else current.copy(profileEdit = ProfileEditState())
+        }
+    }
+
+    override suspend fun clearSignedInState(stationId: StationId) {
+        state(stationId.canonicalized()).update {
+            it.copy(profileEdit = ProfileEditState(), memberFavorites = MemberFavoritesState())
         }
     }
 

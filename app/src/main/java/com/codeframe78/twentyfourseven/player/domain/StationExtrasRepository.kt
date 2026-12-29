@@ -170,6 +170,9 @@ interface StationExtrasRepository {
     /** Sends the whole form back with these fields changed, then reads it again to confirm what the station kept. */
     suspend fun saveProfile(stationId: StationId, profile: EditableProfile)
     suspend fun closeProfileEditor(stationId: StationId)
+
+    /** Drops what was read with a station session that has ended, a save in flight included. */
+    suspend fun clearSignedInState(stationId: StationId)
 }
 
 object UnavailableStationExtrasRepository : StationExtrasRepository {
@@ -194,4 +197,5 @@ object UnavailableStationExtrasRepository : StationExtrasRepository {
     override suspend fun updateProfileDraft(stationId: StationId, profile: EditableProfile) = Unit
     override suspend fun saveProfile(stationId: StationId, profile: EditableProfile) = Unit
     override suspend fun closeProfileEditor(stationId: StationId) = Unit
+    override suspend fun clearSignedInState(stationId: StationId) = Unit
 }

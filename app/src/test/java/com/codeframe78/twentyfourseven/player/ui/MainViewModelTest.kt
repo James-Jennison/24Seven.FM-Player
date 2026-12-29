@@ -27,6 +27,15 @@ import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.ChatState
 import com.codeframe78.twentyfourseven.player.domain.SentChatMessage
 import androidx.lifecycle.SavedStateHandle
+import com.codeframe78.twentyfourseven.player.data.ExtrasRemoteDataSource
+import com.codeframe78.twentyfourseven.player.data.FavoriteTracksPage
+import com.codeframe78.twentyfourseven.player.data.NetworkStationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.EditableProfile
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberListSort
+import java.time.LocalDate
 import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
@@ -1257,6 +1266,71 @@ class MainViewModelTest {
         stations.selectStation(dfm)
         advanceUntilIdle()
         assertEquals(listOf(sst, dfm), activity.refreshedStations)
+    }
+
+    @Test
+    fun `sign-out and an expired session drop the signed-in profile form and member favorites`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val auth = FakeAuthRepository().apply { emit(AuthState(sst, AuthStatus.SignedIn, "Listener")) }
+        val extras = NetworkStationExtrasRepository(SignedInExtrasRemote())
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        val ends = listOf<() -> Unit>(
+            { viewModel.signOut(sst) },
+            { auth.emit(AuthState(sst, AuthStatus.Expired, errorMessage = "Expired")) },
+        )
+        ends.forEach { end ->
+            auth.emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+            extras.openProfileEditor(sst)
+            extras.updateProfileDraft(sst, SignedInExtrasRemote.PROFILE.copy(realName = "Unsaved"))
+            extras.openMemberFavorites(sst, "Friend", "7")
+            advanceUntilIdle()
+            assertEquals("Unsaved", viewModel.uiState.value.extras?.profileEdit?.draft?.realName)
+
+            end()
+            advanceUntilIdle()
+
+            val shown = viewModel.uiState.value.extras
+            assertEquals(ProfileEditStatus.Closed, shown?.profileEdit?.status)
+            assertEquals(null, shown?.profileEdit?.draft)
+            assertEquals(MemberFavoritesStatus.Closed, shown?.memberFavorites?.status)
+        }
+    }
+
+    private class SignedInExtrasRemote : ExtrasRemoteDataSource {
+        override suspend fun profileEditForm(stationId: StationId) =
+            ProfileEditForm("/form", emptyList(), PROFILE, emptyList())
+        override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int) =
+            FavoriteTracksPage(emptyList(), null, null)
+        override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile) = form
+        override suspend fun profile(stationId: StationId, username: String) = error("not used")
+        override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int) = error("not used")
+        override suspend fun news(stationId: StationId) = error("not used")
+        override suspend fun recentlyAdded(stationId: StationId) = error("not used")
+        override suspend fun albumReviews(stationId: StationId, albumId: String) = error("not used")
+        override suspend fun onlineNow(stationId: StationId) = error("not used")
+        override suspend fun members(stationId: StationId, query: String, sort: MemberListSort, start: Int) =
+            error("not used")
+        override suspend fun calendar(stationId: StationId) = error("not used")
+
+        companion object {
+            val PROFILE = EditableProfile()
+        }
     }
 
     private class FakeExtrasRepository(

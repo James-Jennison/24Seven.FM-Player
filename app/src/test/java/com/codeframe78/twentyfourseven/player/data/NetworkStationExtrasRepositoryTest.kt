@@ -27,7 +27,11 @@ import com.codeframe78.twentyfourseven.player.domain.PlayedHistoryStatus
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStatus
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +42,7 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.MonthDay
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkStationExtrasRepositoryTest {
     private val station = StationId("sst")
 
@@ -314,6 +319,27 @@ class NetworkStationExtrasRepositoryTest {
     }
 
     @Test
+    fun `an ended session stays cleared when a save in flight answers afterwards`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkStationExtrasRepository(FakeRemote(saveGate = gate))
+        repository.openMemberFavorites(station, "Listener", "4821")
+        repository.openProfileEditor(station)
+        val saving = launch { repository.saveProfile(station, EditableProfile(realName = "Pat L.")) }
+        runCurrent()
+        assertEquals(ProfileEditStatus.Saving, repository.observeExtras(station).first().profileEdit.status)
+
+        repository.clearSignedInState(station)
+        gate.complete(Unit)
+        saving.join()
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditStatus.Closed, profileEdit.status)
+            assertNull(profileEdit.form)
+            assertEquals(MemberFavoritesStatus.Closed, memberFavorites.status)
+        }
+    }
+
+    @Test
     fun `every station page names a server error as the station's problem and an offline failure as a plain failure`() = runTest {
         for ((failure, stationSide) in listOf<Pair<Exception, Boolean>>(
             StationHttpException(500) to true,
@@ -352,6 +378,7 @@ class NetworkStationExtrasRepositoryTest {
         private val keepsEdits: Boolean = true,
         private val memberPages: Int? = null,
         private val saveFailure: Exception? = null,
+        private val saveGate: CompletableDeferred<Unit>? = null,
     ) : ExtrasRemoteDataSource {
         val historyRequests = mutableListOf<Pair<LocalDate, Int>>()
         val memberRequests = mutableListOf<Triple<String, MemberListSort, Int>>()
@@ -397,6 +424,7 @@ class NetworkStationExtrasRepositoryTest {
         override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile): ProfileEditForm {
             failure?.let { throw it }
             saveFailure?.let { throw it }
+            saveGate?.await()
             savedProfiles += edited
             if (keepsEdits) kept = edited
             return profileEditForm(stationId)
