@@ -51,7 +51,13 @@ internal class ChatResponseParser {
             ChatMessagePart.Text(wholeText.replace(WHITESPACE, " ").decodeChatNumericEntities()),
         )
         is Element -> if (tagName() == "img") {
-            chatEmoticonImage(baseUrl)?.let(::listOf).orEmpty()
+            // A picture the app may not load still has words: keep its alt text rather than losing it.
+            listOfNotNull(
+                chatEmoticonImage(baseUrl)
+                    ?: attr("alt").trim()
+                        .takeIf { it.isNotEmpty() && it.length <= MAX_EMOTICON_ALT_CHARACTERS }
+                        ?.let(ChatMessagePart::Text),
+            )
         } else {
             childNodes().flatMap { it.toChatParts(baseUrl) }
         }
@@ -91,7 +97,7 @@ internal class ChatResponseParser {
 
 /**
  * An `<img>` the station chat may show inline: same origin over HTTPS under one of its ClearChat smiley
- * directories, with bounded alt text (or [fallbackAlt] when the station leaves alt empty, as its picker does).
+ * directories, or one of its station icons under [STATION_ICON_PATH_PREFIX], with bounded alt text (or [fallbackAlt] when the station leaves alt empty, as its picker does).
  */
 internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = null): ChatMessagePart.Emoticon? {
     val alt = attr("alt").trim().ifEmpty { fallbackAlt.orEmpty().trim() }
@@ -103,7 +109,7 @@ internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = n
         resolved.scheme != "https" ||
         !resolved.host.equals(base.host, ignoreCase = true) ||
         resolved.port != base.port ||
-        EMOTICON_PATH_PREFIXES.none { resolved.path.startsWith(it) }
+        !isEmoticonPath(resolved.path)
     ) return null
     val width = declaredEmoticonSize("width")
     val height = declaredEmoticonSize("height")
@@ -116,6 +122,13 @@ internal fun Element.chatEmoticonImage(baseUrl: String, fallbackAlt: String? = n
 
 private fun Element.declaredEmoticonSize(attribute: String): Int? =
     attr(attribute).trim().toIntOrNull()?.takeIf { it in 1..MAX_EMOTICON_SIZE_PX }
+
+private fun isEmoticonPath(path: String): Boolean =
+    EMOTICON_PATH_PREFIXES.any { path.startsWith(it) } || STATION_ICON_PATH.matches(path)
+
+/** The station icons the picker offers as smileys, e.g. `-stationsst-` is `/images/favicons/sst.ico`. */
+private const val STATION_ICON_PATH_PREFIX = "/images/favicons/"
+private val STATION_ICON_PATH = Regex(Regex.escape(STATION_ICON_PATH_PREFIX) + "[A-Za-z0-9_-]+\\.ico")
 
 private const val MAX_EMOTICON_ALT_CHARACTERS = 32
 private const val MAX_EMOTICON_SIZE_PX = 256

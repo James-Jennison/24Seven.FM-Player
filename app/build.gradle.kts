@@ -64,6 +64,10 @@ android {
             }
         }
     }
+    // The instrumented smiley tests render the same station files the unit tests read.
+    sourceSets {
+        getByName("androidTest") { assets.directories.add("src/test/resources") }
+    }
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
@@ -92,6 +96,7 @@ dependencies {
     implementation("androidx.mediarouter:mediarouter:1.8.1")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
     implementation("org.jsoup:jsoup:1.22.2")
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.4.0")
     implementation("io.coil-kt.coil3:coil-gif:3.4.0")

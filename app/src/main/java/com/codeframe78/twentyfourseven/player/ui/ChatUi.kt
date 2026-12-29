@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,7 +50,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -63,7 +63,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.codeframe78.twentyfourseven.player.R
 import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonCatalog
 import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonChoice
@@ -111,6 +110,8 @@ internal fun ChatLine(message: ChatMessage, ownNick: String?, modifier: Modifier
     val scheme = MaterialTheme.colorScheme
     val nickColor = chatRoleColor(message.authorRole, onDark = scheme.surface.luminance() < 0.5f) ?: scheme.primary
     val dim = scheme.onSurfaceVariant
+    // Pictures that could not be shown are written out as their text codes instead of leaving a gap.
+    var failed by remember(message.parts) { mutableStateOf(emptySet<String>()) }
     val inlineContent = remember(message.parts) {
         message.parts.mapIndexedNotNull { index, part ->
             if (part !is ChatMessagePart.Emoticon) return@mapIndexedNotNull null
@@ -120,16 +121,16 @@ internal fun ChatLine(message: ChatMessage, ownNick: String?, modifier: Modifier
             id to InlineTextContent(
                 placeholder = Placeholder(width.em, CHAT_EMOTICON_HEIGHT_EM.em, PlaceholderVerticalAlign.TextCenter),
             ) {
-                AsyncImage(
-                    model = part.imageUrl,
+                SmileyImage(
+                    url = part.imageUrl,
                     contentDescription = "${part.altText} emoticon",
-                    contentScale = ContentScale.Fit,
+                    onError = { failed = failed + part.imageUrl },
                     modifier = Modifier.fillMaxSize().testTag(id),
                 )
             }
         }.toMap()
     }
-    val line = remember(message, nickColor, dim) {
+    val line = remember(message, nickColor, dim, failed) {
         buildAnnotatedString {
             val clock = chatStamp(message.postedAtLabel)?.clock ?: message.postedAtLabel
             clock?.let { withStyle(SpanStyle(color = dim)) { append("[$it] ") } }
@@ -139,7 +140,11 @@ internal fun ChatLine(message: ChatMessage, ownNick: String?, modifier: Modifier
             message.parts.forEachIndexed { index, part ->
                 when (part) {
                     is ChatMessagePart.Text -> append(part.value)
-                    is ChatMessagePart.Emoticon -> appendInlineContent("chat-emoticon-$index", part.altText)
+                    is ChatMessagePart.Emoticon -> if (part.imageUrl in failed) {
+                        append(part.altText)
+                    } else {
+                        appendInlineContent("chat-emoticon-$index", part.altText)
+                    }
                 }
             }
         }
@@ -333,12 +338,17 @@ private fun ChatEmoticonChoiceCell(choice: ChatEmoticonChoice, onPick: (String) 
             Text(choice.code, fontSize = 24.sp)
         } else {
             val height = (44.dp / image.aspectRatio).coerceAtMost(30.dp)
-            AsyncImage(
-                model = image.imageUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(width = height * image.aspectRatio, height = height),
-            )
+            var failed by remember(image.imageUrl) { mutableStateOf(false) }
+            if (failed) {
+                Text(choice.code, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 3)
+            } else {
+                SmileyImage(
+                    url = image.imageUrl,
+                    contentDescription = null,
+                    onError = { failed = true },
+                    modifier = Modifier.size(width = height * image.aspectRatio, height = height),
+                )
+            }
         }
     }
 }

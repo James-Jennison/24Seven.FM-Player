@@ -74,17 +74,35 @@ class ChatResponseParserTest {
             "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php",
         )
 
-        assertEquals("heart 👀", result.single().messageText)
+        // The untrusted picture is never loaded, but its words stay in the message.
+        assertEquals("heart 👀 tracker", result.single().messageText)
         assertEquals(
             listOf(
                 ChatMessagePart.Emoticon(
                     "heart",
                     "https://streamingsoundtracks.com/modules/ClearChat/common/smilies/default/heart.gif",
                 ),
-                ChatMessagePart.Text(" 👀"),
+                ChatMessagePart.Text(" 👀 tracker"),
             ),
             result.single().parts,
         )
+    }
+
+    @Test
+    fun `shows station icon smileys and nothing else from the icon folder`() {
+        val result = parser.parse(
+            """
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say"><img src="/images/favicons/sst.ico" alt="-stationsst-" width="20" height="20"></span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say"><img src="/images/favicons/../secret.ico" alt="-x-"> <img src="/images/favicons/sst.png" alt="-y-"></span></div>
+            """.trimIndent(),
+            "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php",
+        )
+
+        assertEquals(
+            listOf(ChatMessagePart.Emoticon("-stationsst-", "https://streamingsoundtracks.com/images/favicons/sst.ico")),
+            result[0].parts,
+        )
+        assertEquals(listOf(ChatMessagePart.Text("-x- -y-")), result[1].parts)
     }
 
     @Test

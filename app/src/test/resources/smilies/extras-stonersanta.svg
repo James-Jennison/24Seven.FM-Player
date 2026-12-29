@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Stoner Santa</title>
+  <defs>
+    <radialGradient id="skin" cx="35%" cy="24%" r="80%">
+      <stop stop-color="#fff78b"/><stop offset=".48" stop-color="#ffdf37"/>
+      <stop offset=".86" stop-color="#efb51e"/><stop offset="1" stop-color="#d29d1e"/>
+    </radialGradient>
+    <linearGradient id="velvet" x2=".88" y2="1">
+      <stop stop-color="#ff5650"/><stop offset=".48" stop-color="#ed3039"/><stop offset="1" stop-color="#ae172f"/>
+    </linearGradient>
+    <linearGradient id="fur" x2=".25" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#fff7ea"/><stop offset="1" stop-color="#d9cdd0"/>
+    </linearGradient>
+    <linearGradient id="eyes" x2=".25" y2="1">
+      <stop stop-color="#ef7775"/><stop offset=".52" stop-color="#ffa1a0"/><stop offset="1" stop-color="#ffe0c8"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".2" y2="1">
+      <stop stop-color="#fff9dc"/><stop offset="1" stop-color="#dcbd86"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .smoke { animation: drift 3.6s ease-in-out infinite; }
+    .gaze { transform-origin: 20px 25px; animation: blink 5.8s ease-in-out infinite; }
+    @keyframes drift {
+      0%, 100% { transform: translate(0, .8px); opacity: .57; }
+      55% { transform: translate(.8px, -.8px); opacity: .92; }
+    }
+    @keyframes blink {
+      0%, 60%, 73%, 100% { transform: scaleY(1); }
+      65%, 67% { transform: scaleY(.22); }
+    }
+    #still:target ~ #art .smoke, #still:target ~ #art .gaze { animation: none; }
+    @media (prefers-reduced-motion: reduce) { .smoke, .gaze { animation: none; } }
+  </style>
+  <g id="still"/>
+  <g id="art" stroke-linecap="round" stroke-linejoin="round">
+    <g class="smoke" fill="none">
+      <path id="curl-shadow" d="M43 27.2c4-4.3-6.9-5-3.1-9.1 1.5-1.6 4.3-2.2 3.4-5.1" stroke="#738b8d" stroke-width="1.9" opacity=".56"/>
+      <path d="M43 27.2c4-4.3-6.9-5-3.1-9.1 1.5-1.6 4.3-2.2 3.4-5.1" stroke="#e4f2ef" stroke-width="1"/>
+    </g>
+    <ellipse cx="20.5" cy="26" rx="18.4" ry="18.7" fill="url(#skin)" stroke="#9b701d" stroke-width="1.65"/>
+    <path d="M5.5 22.6q.7-3.6 3.1-5.8" fill="none" stroke="#fffddc" stroke-width="1.35" opacity=".75"/>
+    <path d="M6 34q2.5 4.9 7.4 6.9" fill="none" stroke="#ffe752" stroke-width="1.1"/>
+    <!-- The left pom and low white brim follow the old SST Christmas GIF. -->
+    <path d="M7 12.2C6.2 8.6 6.3 4.5 4.8 3.9c3.5-3.8 9.2-3.6 15-2.2 6.6 1.6 11.3 5.2 13.4 11.7Z" fill="url(#velvet)" stroke="#a62238" stroke-width="1.1"/>
+    <path d="M9.6 3.3c5.7-1.5 12.3.9 15.8 3.5" fill="none" stroke="#ff9580" stroke-width="1.05"/>
+    <path d="M6 11.6c6.4-1.5 16.9-1.9 26.5-.5 1.8.3 2.9 1.5 2.6 3.8-.2 1.4-1.3 2.5-3.1 2.2-6.9-1.1-18.1-.8-25.8.8-1.8.4-3.1-.5-3.1-2.2-.2-1.9.6-3.4 2.9-4.1Z" fill="url(#fur)" stroke="#ad9ca0" stroke-width=".9"/>
+    <path d="M1.4 4.4q-.2-2 1.6-2.2Q4 .4 5.5 1.5 7.4 1 7.9 3q1.6 1 .4 2.6.1 2.1-2 2.2-1.6 1.2-3-.1-2 .1-2-1.6Q.2 5.1 1.4 4.4Z" fill="url(#fur)" stroke="#b3a3a7" stroke-width=".8"/>
+    <!-- Bloodshot sclera and a low relaxed lid read even at chat size. -->
+    <g class="gaze">
+      <path d="M6.8 22.5q5.9-.9 12.1 1.3-.4 5.6-5.9 5.3-5.4-.1-6.2-6.6Z" fill="url(#eyes)" stroke="#794446" stroke-width="1.25"/>
+      <path d="M21.4 24.2q6.4-2.7 12.2-2.3-.4 6.4-5.6 7-5.4.7-6.6-4.7Z" fill="url(#eyes)" stroke="#794446" stroke-width="1.25"/>
+      <g fill="none" stroke="#c84350" stroke-width=".8">
+        <path d="m7.8 24.4 2 .6-.1 1.2m6.8 1.2 1.2-1.4"/>
+        <path d="m22.7 25.6 2.1.3.4 1.1m5.1-1.2 2.1-1.3"/>
+      </g>
+      <ellipse cx="14.1" cy="25.4" rx="2.25" ry="2.1" fill="#362a38"/>
+      <ellipse cx="28.3" cy="25.2" rx="2.2" ry="2.1" fill="#362a38"/>
+      <g fill="#fff5e6"><circle cx="13.6" cy="24.8" r=".57"/><circle cx="27.8" cy="24.6" r=".55"/></g>
+      <g stroke="#503e28" fill="none" stroke-width="1.85">
+        <path d="M6.8 22.5q5.9-.9 12.1 1.3"/><path d="M21.4 24.2q6.4-2.7 12.2-2.3"/>
+      </g>
+    </g>
+    <path d="M7.5 20.3q4.1-1.6 7.9-.4m10.3-.2q3.6-1.4 6.2-.7" fill="none" stroke="#af8622" stroke-width="1"/>
+    <path d="M11.4 33.8c5.4 2.8 11.8 2.8 17.3-1.7-2.7 5-7.1 7.1-11.4 6.1-2.5-.6-4.4-2.1-5.9-4.4Z" fill="#41303b" stroke="#383239" stroke-width=".85"/>
+    <path d="M16.8 37q3.3-1.7 6.5.1-3.2 1.6-6.5-.1Z" fill="#ed8881"/>
+    <path d="M9.9 33.8q.2-1.5 1.8-1.9" fill="none" stroke="#9b701d" stroke-width="1.05"/>
+    <path d="m28.1 32.4 13.7-4.1 1.6 3.5-14.5 2.6Z" fill="url(#paper)" stroke="#735849" stroke-width=".86"/>
+    <path d="m33.4 31 .8 2.1m4.1-3.5.6 1.6" fill="none" stroke="#b8a17a" stroke-width=".62"/>
+    <path d="M41.6 28.5q1-1.3 2 .1 1.2 1.7.1 3.1l-1 .2Z" fill="#ee6037" stroke="#a44732" stroke-width=".72"/>
+    <path d="m43 28.7.3 1.1" fill="none" stroke="#ffcd69" stroke-width=".73"/>
+  </g>
+</svg>

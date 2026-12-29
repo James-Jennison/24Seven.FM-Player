@@ -74,6 +74,23 @@ class ChatEmoticonCatalogParserTest {
     }
 
     @Test
+    fun `offers the station icon smileys the live picker lists`() {
+        val catalog = parser.parse(
+            """
+                <nav><button data-smiley-tab="station" aria-controls="panel-station">Station</button></nav>
+                <section id="panel-station">
+                  <button type="button" data-smiley-code="-stationsst-" aria-label="StreamingSoundtracks.com"><img src="/images/favicons/sst.ico" alt="" width="20" height="20"></button>
+                </section>
+            """.trimIndent(),
+            baseUrl,
+        )
+
+        val choice = catalog.tabs.single().groups.single().choices.single()
+        assertEquals("-stationsst-", choice.code)
+        assertEquals("https://streamingsoundtracks.com/images/favicons/sst.ico", choice.image?.imageUrl)
+    }
+
+    @Test
     fun `fails when the page holds no catalog`() {
         assertThrows(IOException::class.java) { parser.parse("<html><body><p>Sign in</p></body></html>", baseUrl) }
     }
