@@ -2129,13 +2129,14 @@ class RadioAppTest {
                 }
             }
         }
+        composeRule.onNodeWithTag("favorite_tracks_list").performScrollToNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText))
         composeRule.onNodeWithText("Filter favorites").performTextInput("Open")
 
         composeRule.runOnUiThread { destination = MainDestination.Queue }
         composeRule.waitForIdle()
         composeRule.runOnUiThread { destination = MainDestination.Favorites }
 
-        composeRule.onNodeWithContentDescription("Clear filter").assertExists()
+        composeRule.onNodeWithTag("favorite_tracks_list").performScrollToNode(hasContentDescription("Clear filter"))
 
         composeRule.runOnUiThread {
             width = 800.dp
@@ -2143,7 +2144,7 @@ class RadioAppTest {
         }
 
         composeRule.onNodeWithTag("tablet_navigation_rail").assertExists()
-        composeRule.onNodeWithContentDescription("Clear filter").assertExists()
+        composeRule.onNodeWithTag("favorite_tracks_list").performScrollToNode(hasContentDescription("Clear filter"))
     }
 
     private fun sampleState() = MainUiState(
