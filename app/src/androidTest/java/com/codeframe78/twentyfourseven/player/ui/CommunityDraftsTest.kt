@@ -90,6 +90,38 @@ class CommunityDraftsTest {
     }
 
     @Test
+    fun theAnswerToSavingAProfileShowsWhileTheSaveButtonIsInView() {
+        val form = ProfileEditForm("/modules.php?name=Your_Account", emptyList(), EditableProfile(), emptyList())
+        var edit by mutableStateOf(ProfileEditState(ProfileEditStatus.Ready, form))
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                MaterialTheme {
+                    ProfileEditDialog(
+                        MainUiState(
+                            stations = listOf(station),
+                            selectedStation = station,
+                            extras = StationExtrasState(station.id, profileEdit = edit),
+                        ),
+                        StationExtrasActions(),
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("profile_edit_save").performScrollTo().assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            edit = edit.copy(status = ProfileEditStatus.Saved, message = "Your profile was saved.")
+        }
+        composeRule.onNodeWithTag("profile_edit_message").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            edit = edit.copy(status = ProfileEditStatus.Ready, message = "Saving did not work.")
+        }
+        composeRule.onNodeWithText("Saving did not work.").assertIsDisplayed()
+    }
+
+    @Test
     fun theFavoritesButtonOnAFullProfileCardCanBeScrolledTo() {
         val profile = MemberProfile(
             "Listener", "Apr 20, 2002", "Springfield", "Captain", "VIP", isOnline = true, avatarUrl = null,

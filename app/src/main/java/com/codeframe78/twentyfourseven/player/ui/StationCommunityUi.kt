@@ -649,6 +649,15 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
                         Icon(Icons.Default.Close, contentDescription = "Close edit profile")
                     }
                 }
+                // Above the scrolling form: Save is at its end, so an answer inside the form would be out of sight.
+                if (form != null && edit.status != ProfileEditStatus.SignInRequired) edit.message?.let { message ->
+                    Text(
+                        message,
+                        color = if (edit.status == ProfileEditStatus.Saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 8.dp).testTag("profile_edit_message"),
+                    )
+                }
                 when {
                     edit.status == ProfileEditStatus.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
@@ -668,14 +677,6 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        edit.message?.let { message ->
-                            Text(
-                                message,
-                                color = if (edit.status == ProfileEditStatus.Saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.testTag("profile_edit_message"),
-                            )
-                        }
                         Text(
                             "These details are shown on your ${station.shortName} profile. Email, password, and forum settings stay on the station's own page.",
                             style = MaterialTheme.typography.bodySmall,
