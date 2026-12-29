@@ -1,11 +1,17 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonCatalog
 import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonChoice
@@ -14,6 +20,8 @@ import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonTab
 import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.ChatMessagePart
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +86,30 @@ class SmileyFallbackTest {
 
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithText("-dead-").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun aSlotGivenAnotherSmileyWhileTheFirstIsStillLoadingReadsTheNewOne() {
+        val reads = CopyOnWriteArrayList<String>()
+        val held = CountDownLatch(1)
+        val store = smileyStore { address ->
+            reads += address
+            if (address.endsWith("first.svg")) held.await()
+            throw IOException("offline")
+        }
+        var url by mutableStateOf("https://station.test/first.svg")
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSmileyStore provides store) {
+                SmileyImage(url, contentDescription = null, onError = {}, modifier = Modifier.size(24.dp))
+            }
+        }
+        try {
+            composeRule.waitUntil(5_000) { reads.any { it.endsWith("first.svg") } }
+            composeRule.runOnIdle { url = "https://station.test/second.svg" }
+            composeRule.waitUntil(5_000) { reads.any { it.endsWith("second.svg") } }
+        } finally {
+            held.countDown()
         }
     }
 }
