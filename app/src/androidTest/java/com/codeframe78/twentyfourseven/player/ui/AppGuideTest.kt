@@ -52,6 +52,24 @@ class AppGuideTest {
     }
 
     @Test
+    fun guideButtonsStayInViewWhenTheStationsDoNotFit() {
+        composeRule.setContent {
+            TwentyFourSevenTheme {
+                AppGuideDialog(
+                    stations = List(20) { guideStations[0].copy(id = StationId("many$it"), name = "Station $it") },
+                    selectedStationId = null,
+                    onSelectStation = {},
+                    onDismiss = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("app_guide_skip").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_guide_complete").assertIsDisplayed()
+    }
+
+    @Test
     fun guideListsStationsAndCompletesWithTheChosenOne() {
         var completed = false
         var chosen: StationId? = null

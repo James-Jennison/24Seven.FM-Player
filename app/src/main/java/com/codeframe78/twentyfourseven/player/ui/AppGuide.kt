@@ -83,47 +83,53 @@ internal fun AppGuideDialog(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .testTag("app_guide_overlay"),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 8.dp,
             ) {
-                Column(
-                    Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text(
-                        "Welcome to 24Seven.FM",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        "Pick a station",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .testTag("app_guide_title")
-                            .semantics { heading() },
-                    )
-                    Text(
-                        "Five live stations, one player. Press Play on the station you choose; Queue, requests and " +
-                            "Chat appear when that station offers them, and you can change station any time from " +
-                            "the cards under the artwork or by swiping it.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.testTag("app_guide_body"),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        stations.forEach { station ->
-                            GuideStationRow(
-                                station = station,
-                                selected = station.id == selectedStationId,
-                                onClick = { onSelectStation(station.id) },
-                            )
+                // The buttons stay in view on short screens; only the text and stations above them scroll.
+                Column {
+                    Column(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            "Welcome to 24Seven.FM",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            "Pick a station",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .testTag("app_guide_title")
+                                .semantics { heading() },
+                        )
+                        Text(
+                            "Five live stations, one player. Press Play on the station you choose; Queue, requests and " +
+                                "Chat appear when that station offers them, and you can change station any time from " +
+                                "the cards under the artwork or by swiping it.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.testTag("app_guide_body"),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            stations.forEach { station ->
+                                GuideStationRow(
+                                    station = station,
+                                    selected = station.id == selectedStationId,
+                                    onClick = { onSelectStation(station.id) },
+                                )
+                            }
                         }
                     }
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

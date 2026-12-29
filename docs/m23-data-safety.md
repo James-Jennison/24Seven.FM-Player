@@ -10,6 +10,13 @@ and the stations' public smiley catalogue and images, and a smiley picker. None 
 account data off the device, and none adds collection, sharing or an SDK. No change to the declaration is expected;
 the owner confirms this against the signed candidate and the active Console form before submission.
 
+## 1.0.4 (code 24) review — December 29, 2026
+
+From the source, before the signed bundle: no new kind of data leaves the device and there is no new recipient. The mention
+monitor asks the station about every ten minutes whether the saved session is still valid, using the existing session
+cookie and station origin. Downloaded pictures are no longer written to disk. `RECEIVE_BOOT_COMPLETED` and `WAKE_LOCK` are
+declared; neither gives access to user data. The differences listed below for 1.0.3 are unchanged.
+
 ## 1.0.3 (code 22) reconciliation — November 24, 2026
 
 Checked against the signed 1.0.3 (22) bundle built from `main` at `be6db5e` (SHA-256 `d65a0cc1…`) and the

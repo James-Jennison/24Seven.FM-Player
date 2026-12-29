@@ -6,7 +6,6 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
-import coil3.gif.GifDecoder
 import com.codeframe78.twentyfourseven.player.data.BootstrapStationRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryNowPlayingRepository
 import com.codeframe78.twentyfourseven.player.data.PollingQueueRepository
@@ -60,13 +59,14 @@ import kotlin.concurrent.thread
 class RadioApplication : Application(), SingletonImageLoader.Factory {
     val appContainer by lazy { AppContainer(this) }
 
-    /** Station chat emoticons are animated GIFs; decode them as the station's own page plays them. */
+    /**
+     * Animated pictures play as the station's own page plays them from Android 9. The only GIF decoder for older
+     * versions redraws the whole screen on every frame for as long as a GIF is visible, so there GIFs stand still.
+     */
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
         .components {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 add(AnimatedImageDecoder.Factory())
-            } else {
-                add(GifDecoder.Factory())
             }
         }
         // Member avatars, flags and badges are shown from memory only, as the privacy notice says.
