@@ -6,6 +6,7 @@ import com.codeframe78.twentyfourseven.player.domain.AuthState
 import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,21 @@ class NetworkAuthRepository internal constructor(
             } finally {
                 // A check that failed or was cancelled can be tried again.
                 if (state(canonical).value.status == AuthStatus.Restoring) state(canonical).value = AuthState(canonical)
+            }
+        }
+    }
+
+    override suspend fun verifySession(stationId: StationId) {
+        val canonical = stationId.canonicalized()
+        lock(canonical).withLock {
+            if (state(canonical).value.status != AuthStatus.SignedIn) return@withLock
+            // The check itself ends a session the station refuses; a station that cannot be reached says nothing.
+            try {
+                remote.restoredSession(canonical)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                Unit
             }
         }
     }

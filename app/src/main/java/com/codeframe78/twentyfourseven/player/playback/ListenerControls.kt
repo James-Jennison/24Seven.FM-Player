@@ -1,6 +1,7 @@
 package com.codeframe78.twentyfourseven.player.playback
 
 import com.codeframe78.twentyfourseven.player.domain.PlaybackController
+import com.codeframe78.twentyfourseven.player.domain.PlaybackState
 import com.codeframe78.twentyfourseven.player.domain.PlaybackStatus
 import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.domain.StationId
@@ -9,6 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -25,6 +31,8 @@ class ListenerControls(
     /** Stops live radio when it is on, otherwise starts the selected station. */
     fun togglePlayback(): Job = scope.launch {
         val controller = playback()
+        // A controller made by this very tap still reads as idle, even while Android Auto's audio is playing.
+        controller.awaitReady()
         if (controller.state.value.status.keepsListening) controller.stop() else start(stations.observeSelectedStation().first())
     }
 
@@ -57,3 +65,22 @@ val PlaybackStatus.keepsListening: Boolean
         this == PlaybackStatus.Playing ||
         this == PlaybackStatus.Retrying ||
         this == PlaybackStatus.WaitingForNetwork
+
+/**
+ * The playback state the widget and the tile show, without starting anything to read it: the playback service's own
+ * account until the app's controller exists and has connected, then the controller's, which also knows about Cast.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun surfacePlaybackState(
+    controller: Flow<PlaybackController?>,
+    service: Flow<PlaybackState>,
+): Flow<PlaybackState> = controller.flatMapLatest { created ->
+    if (created == null) {
+        service
+    } else {
+        flow {
+            created.awaitReady()
+            emitAll(created.state)
+        }
+    }
+}

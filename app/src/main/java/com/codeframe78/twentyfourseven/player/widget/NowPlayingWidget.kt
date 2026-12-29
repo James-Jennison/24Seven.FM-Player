@@ -40,7 +40,9 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == NowPlayingWidget.ACTION_TOGGLE_PLAYBACK) {
-            container(context).listenerControls.togglePlayback()
+            // The tap may have to wait for the playback service, so the broadcast is held until it has acted.
+            val pending = goAsync()
+            container(context).listenerControls.togglePlayback().invokeOnCompletion { pending?.finish() }
         }
         super.onReceive(context, intent)
     }

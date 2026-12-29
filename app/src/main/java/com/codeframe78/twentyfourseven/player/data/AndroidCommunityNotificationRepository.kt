@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import com.codeframe78.twentyfourseven.player.MainActivity
@@ -24,13 +25,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class AndroidCommunityNotificationRepository internal constructor(
-    context: Context,
-    private val notifier: ChatMentionNotifier = AndroidChatMentionNotifier(context.applicationContext),
-    preferencesName: String = PREFERENCES_NAME,
-    private val monitorController: ForegroundChatMonitorController =
-        AndroidForegroundChatMonitorController(context.applicationContext),
+    private val preferences: SharedPreferences,
+    private val notifier: ChatMentionNotifier,
+    private val monitorController: ForegroundChatMonitorController,
 ) : CommunityNotificationRepository {
-    private val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+    internal constructor(
+        context: Context,
+        notifier: ChatMentionNotifier = AndroidChatMentionNotifier(context.applicationContext),
+        preferencesName: String = PREFERENCES_NAME,
+        monitorController: ForegroundChatMonitorController =
+            AndroidForegroundChatMonitorController(context.applicationContext),
+    ) : this(context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE), notifier, monitorController)
+
     private val settings = MutableStateFlow(readSettings())
     private val trackers = mutableMapOf<StationId, ChatMentionTracker>()
 
@@ -63,6 +69,11 @@ class AndroidCommunityNotificationRepository internal constructor(
             writeSettings(settings.value.copy(foregroundMonitorStationId = null))
             monitorController.stop(canonicalStationId)
         }
+    }
+
+    override suspend fun reconcileForegroundChatMonitor() {
+        val monitored = settings.value.foregroundMonitorStationId ?: return
+        if (!monitorController.isRunning()) setForegroundChatMonitorEnabled(monitored, false)
     }
 
     override fun processChatSnapshot(snapshot: ChatMentionSnapshot) {
@@ -122,6 +133,9 @@ internal interface ForegroundChatMonitorController {
     fun start(stationId: StationId): Boolean
 
     fun stop(stationId: StationId)
+
+    /** Whether the monitor service is running, or has just been asked to start, in this process. */
+    fun isRunning(): Boolean
 }
 
 private class AndroidForegroundChatMonitorController(
@@ -129,7 +143,9 @@ private class AndroidForegroundChatMonitorController(
 ) : ForegroundChatMonitorController {
     override fun start(stationId: StationId): Boolean = runCatching {
         context.startForegroundService(ChatMentionMonitorService.startIntent(context, stationId))
-    }.isSuccess
+    }.isSuccess.also { started -> if (started) ChatMentionMonitorService.isRunning = true }
+
+    override fun isRunning(): Boolean = ChatMentionMonitorService.isRunning
 
     override fun stop(stationId: StationId) {
         context.stopService(ChatMentionMonitorService.stopIntent(context, stationId))

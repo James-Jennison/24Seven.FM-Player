@@ -68,6 +68,7 @@ class ChatMentionMonitorService : Service() {
             stopFromUserAction(stationId)
             return START_NOT_STICKY
         }
+        isRunning = true
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
             while (isActive && monitor.refresh(stationId)) {
@@ -84,6 +85,7 @@ class ChatMentionMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         monitorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -140,6 +142,10 @@ class ChatMentionMonitorService : Service() {
         getStringExtra(EXTRA_STATION_ID)?.toSupportedStationIdOrNull()
 
     companion object {
+        /** False in a new process until the service has been started again. */
+        @Volatile
+        internal var isRunning = false
+
         private const val ACTION_START = "com.codeframe78.twentyfourseven.player.action.START_CHAT_MENTION_MONITOR"
         private const val ACTION_STOP = "com.codeframe78.twentyfourseven.player.action.STOP_CHAT_MENTION_MONITOR"
         private const val EXTRA_STATION_ID = "chat_mention_monitor_station_id"
@@ -165,7 +171,10 @@ internal class ForegroundChatMentionMonitor(
     private val auth: AuthRepository,
     private val safety: CommunitySafetyRepository,
     private val notifications: CommunityNotificationRepository,
+    private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
+    private var sessionCheckedAt: Long? = null
+
     suspend fun refresh(stationId: StationId): Boolean {
         val canonicalStationId = stationId.canonicalized()
         val settings = notifications.observeSettings().first()
@@ -178,6 +187,13 @@ internal class ForegroundChatMentionMonitor(
         if (!communitySafety.canViewCommunityContent) return false
 
         auth.restoreSession(canonicalStationId)
+        // The chat is read without the session, so only asking the station shows that it has ended the sign-in.
+        val now = elapsedRealtimeMillis()
+        val checkedAt = sessionCheckedAt
+        if (checkedAt == null || now - checkedAt >= SESSION_CHECK_INTERVAL_MILLIS) {
+            sessionCheckedAt = now
+            auth.verifySession(canonicalStationId)
+        }
         val authState = auth.observeAuth(canonicalStationId).first()
         val displayName = authState.displayName
         if (authState.status != AuthStatus.SignedIn || displayName.isNullOrBlank()) return false
@@ -202,6 +218,8 @@ internal class ForegroundChatMentionMonitor(
         return true
     }
 }
+
+private const val SESSION_CHECK_INTERVAL_MILLIS = 10 * 60_000L
 
 private fun stationLabel(stationId: StationId): String = when (stationId.canonicalized().value) {
     "sst" -> "StreamingSoundtracks.com"

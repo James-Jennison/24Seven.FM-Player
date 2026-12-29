@@ -197,20 +197,25 @@ class MainActivity : AppCompatActivity() {
                 ),
             )
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            state.selectedStation?.let { station ->
+            (state.otherSelectedStation ?: state.selectedStation)?.let { station ->
                 restoredStation = station.id
                 stationRestored = true
             }
             // Returning to the app is a moment to learn about new private messages.
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.refreshUnreadPrivateMessages() }
+            // A restart, update or force stop ends the closed-app monitor; its switch must then read Off.
+            LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.reconcileChatMonitor() }
             val chatStationId = requestedChatStationId.collectAsStateWithLifecycle().value
             val appGuideState = container.appGuideRepository.state.collectAsStateWithLifecycle().value
             var manualGuideOpen by rememberSaveable { mutableStateOf(false) }
             val showAppGuide = manualGuideOpen || appGuideState.shouldShowAutomatically
+            var showExitConfirmation by remember { mutableStateOf(false) }
             LaunchedEffect(chatStationId) {
                 val stationId = chatStationId?.toSupportedStationIdOrNull() ?: return@LaunchedEffect
-                viewModel.selectStation(stationId)
-                viewModel.selectDestination(MainDestination.Chat)
+                // Only the chat changes: the selected station and whatever is playing are left as they are.
+                viewModel.openStationChat(stationId)
+                manualGuideOpen = false
+                showExitConfirmation = false
                 requestedChatStationId.value = null
             }
             val reportEmailDraft = state.abuseReport.emailDraft
@@ -227,7 +232,6 @@ class MainActivity : AppCompatActivity() {
                 chatNotificationsBlocked = areChatMentionNotificationsBlocked()
             }
             TwentyFourSevenTheme {
-                var showExitConfirmation by remember { mutableStateOf(false) }
                 val exitGate = remember { DoubleBackExitGate() }
                 BackHandler(enabled = !showExitConfirmation && !showAppGuide) {
                     if (exitGate.registerPress(SystemClock.elapsedRealtime())) {
@@ -344,6 +348,7 @@ class MainActivity : AppCompatActivity() {
                         onRefreshListenerActivity = viewModel::refreshListenerActivity,
                         onSendChatMessage = viewModel::sendChatMessage,
                         onLoadChatEmoticons = viewModel::loadChatEmoticons,
+                        onShowSelectedStationChat = viewModel::showSelectedStationChat,
                         communitySafetyActions = com.codeframe78.twentyfourseven.player.ui.CommunitySafetyActions(
                             onSubmitAgeScreen = viewModel::submitCommunityAgeScreen,
                             onAcceptTerms = viewModel::acceptCommunityTerms,
@@ -410,7 +415,7 @@ class MainActivity : AppCompatActivity() {
                     val automatic = appGuideState.shouldShowAutomatically && !manualGuideOpen
                     AppGuideDialog(
                         stations = state.stations,
-                        selectedStationId = state.selectedStation?.id,
+                        selectedStationId = (state.otherSelectedStation ?: state.selectedStation)?.id,
                         onSelectStation = viewModel::selectStation,
                         onDismiss = {
                             if (automatic) {

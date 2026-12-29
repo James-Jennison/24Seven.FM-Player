@@ -59,6 +59,30 @@ class ForegroundChatMentionMonitorTest {
         assertEquals(null, chat.refreshedStation)
     }
 
+    @Test
+    fun `stops once the station has ended the session, asking again only every ten minutes`() = runTest {
+        val stationId = StationId("sst")
+        var now = 0L
+        val chat = FakeChatRepository(ChatState(stationId, ChatLoadStatus.Ready))
+        val auth = FakeAuthRepository(AuthState(stationId, AuthStatus.SignedIn, "Listener"))
+        val monitor = ForegroundChatMentionMonitor(
+            chat,
+            auth,
+            FakeSafetyRepository(visibleSafety()),
+            FakeNotifications(stationId),
+            elapsedRealtimeMillis = { now },
+        )
+        assertTrue(monitor.refresh(stationId))
+        now += 60_000L
+        assertTrue(monitor.refresh(stationId))
+        assertEquals(1, auth.verifications)
+
+        auth.stationEndsSession = true
+        now += 9 * 60_000L
+        assertFalse(monitor.refresh(stationId))
+        assertEquals(2, auth.verifications)
+    }
+
     private fun visibleSafety() = CommunitySafetyState(
         ageGateStatus = AgeGateStatus.Adult,
         acceptedTermsVersion = "2026-07-18",
@@ -82,10 +106,18 @@ class ForegroundChatMentionMonitorTest {
         override suspend fun loadEmoticons(stationId: StationId) = Unit
     }
 
-    private class FakeAuthRepository(private val state: AuthState) : AuthRepository {
+    private class FakeAuthRepository(initial: AuthState) : AuthRepository {
         var restoredStation: StationId? = null
+        var verifications = 0
+        var stationEndsSession = false
+        private val state = MutableStateFlow(initial)
 
-        override fun observeAuth(stationId: StationId): Flow<AuthState> = flowOf(state)
+        override fun observeAuth(stationId: StationId): Flow<AuthState> = state
+
+        override suspend fun verifySession(stationId: StationId) {
+            verifications++
+            if (stationEndsSession) state.value = AuthState(stationId, AuthStatus.Expired)
+        }
 
         override suspend fun restoreSession(stationId: StationId) {
             restoredStation = stationId

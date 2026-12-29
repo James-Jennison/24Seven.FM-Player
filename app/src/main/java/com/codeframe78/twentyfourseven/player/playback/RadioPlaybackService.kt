@@ -34,6 +34,7 @@ import com.codeframe78.twentyfourseven.player.RadioApplication
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingPublisher
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingDetailsRepository
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingState
+import com.codeframe78.twentyfourseven.player.domain.PlaybackState
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.normalizeTrailingTheArticle
 import com.google.common.util.concurrent.Futures
@@ -150,6 +151,9 @@ class RadioPlaybackService : MediaLibraryService() {
             recovery.onSuppressionChanged(playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = recovery.onPlayingChanged(isPlaying)
+    }
+    private val surfaceStateListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = publishSurfaceState()
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
@@ -340,10 +344,12 @@ class RadioPlaybackService : MediaLibraryService() {
             onPhaseChanged = {
                 publishSessionExtras()
                 sessionPlayer.refresh()
+                publishSurfaceState()
             },
         )
         player.addListener(recoveryListener)
         player.addListener(metadataListener)
+        player.addListener(surfaceStateListener)
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
@@ -381,6 +387,22 @@ class RadioPlaybackService : MediaLibraryService() {
     private fun persistAutomotiveStationSelection(resolvedItems: List<MediaItem>) {
         val stationId = resolvedItems.firstOrNull()?.stationId() ?: return
         serviceScope.launch { stationRepository.selectStation(stationId) }
+    }
+
+    /** The widget and the tile read this, so audio started by Android Auto shows there and can be stopped. */
+    private fun publishSurfaceState() {
+        (application as RadioApplication).appContainer.servicePlaybackState.value = PlaybackState(
+            stationId = player.currentMediaItem?.stationId(),
+            status = localPlaybackStatus(
+                playbackState = player.playbackState,
+                isPlaying = player.isPlaying,
+                hasError = player.playerError != null,
+                isStopped = recovery.isStopped,
+                recovery = recovery.phase,
+                playRequested = player.playWhenReady && player.playbackState != Player.STATE_IDLE,
+                isFallback = false,
+            ),
+        )
     }
 
     /** Reads the station's queue once per track, so a car display can list what is coming up. */
@@ -505,6 +527,8 @@ class RadioPlaybackService : MediaLibraryService() {
         mainHandler.removeCallbacksAndMessages(null)
         player.removeListener(recoveryListener)
         player.removeListener(metadataListener)
+        player.removeListener(surfaceStateListener)
+        (application as RadioApplication).appContainer.servicePlaybackState.value = PlaybackState()
         serviceScope.cancel()
         nowPlayingPublisher.clear()
         mediaSession.release()

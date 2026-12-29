@@ -278,6 +278,25 @@ class NetworkAuthRepositoryTest {
         assertEquals(2, remote.challengeCalls)
     }
 
+    @Test
+    fun `verifying a signed-in session asks the station again and reports one it has ended`() = runTest {
+        val stationId = StationId("sst")
+        val remote = FakeAuthRemoteDataSource(
+            LoginChallenge.Text("https://streamingsoundtracks.com/signin.php", emptyList(), "answer", "2 + 2"),
+            restoredSessions = mapOf(stationId to RestoredAuthSession.SignedIn("Listener")),
+        )
+        val repository = NetworkAuthRepository(remote)
+        repository.restoreSession(stationId)
+        remote.stationEndsSession = true
+
+        // Restoring again does nothing once a state is known, which is why verifying is needed.
+        repository.restoreSession(stationId)
+        assertEquals(AuthStatus.SignedIn, repository.observeAuth(stationId).first().status)
+
+        repository.verifySession(stationId)
+        assertEquals(AuthStatus.Expired, repository.observeAuth(stationId).first().status)
+    }
+
     private class FakeAuthRemoteDataSource(
         private val challenge: LoginChallenge,
         private val failSignIn: Boolean = false,
@@ -286,6 +305,7 @@ class NetworkAuthRepositoryTest {
             "<p>Welcome, Listener.</p><a href='/modules.php?name=Your_Account&op=logout'>Logout</a>",
         private val pendingRestore: CompletableDeferred<RestoredAuthSession>? = null,
         private val signInGate: CompletableDeferred<Unit>? = null,
+        var stationEndsSession: Boolean = false,
     ) : AuthRemoteDataSource {
         val calls = mutableListOf<String>()
         var challengeCalls = 0
@@ -325,8 +345,13 @@ class NetworkAuthRepositoryTest {
             signedOutStations += stationId
         }
 
-        override suspend fun restoredSession(stationId: StationId): RestoredAuthSession =
-            pendingRestore?.await() ?: restoredSessions[stationId] ?: RestoredAuthSession.None
+        override suspend fun restoredSession(stationId: StationId): RestoredAuthSession {
+            if (stationEndsSession) {
+                validity(stationId).value = ProtectedSessionValidity.Expired
+                return RestoredAuthSession.Expired
+            }
+            return pendingRestore?.await() ?: restoredSessions[stationId] ?: RestoredAuthSession.None
+        }
 
         override fun persistSession(stationId: StationId, displayName: String) {
             persistCalls++

@@ -131,6 +131,13 @@ data class MainUiState(
     val privateMessages: PrivateMessagesState? = null,
     val extras: StationExtrasState? = null,
     val album: AlbumBrowserState? = null,
+    /**
+     * Set only while Chat shows a station other than the selected one, after a mention tap. [selectedStation] is then
+     * the station whose chat is shown, and this is the station that playback still follows.
+     */
+    val otherSelectedStation: Station? = null,
+    /** Counts mention taps, so screens the UI holds itself can close for each one. */
+    val chatOpenRequest: Int = 0,
 )
 
 data class StationAccountUiState(
@@ -169,6 +176,20 @@ class MainViewModel(
     private val observedSessionStations = mutableSetOf<StationId>()
     private val destination = MutableStateFlow(MainDestination.Player)
     private val albumBrowser = MutableStateFlow<AlbumBrowserState?>(null)
+
+    /** The station whose chat a mention tap opened; null when Chat follows the selected station. */
+    private val chatStationOverride = MutableStateFlow<StationId?>(null)
+    private val chatOpenRequests = MutableStateFlow(0)
+
+    /** The station the screens are about. It differs from the selected, playing station only on a mention's chat. */
+    private val shownStation: Flow<Station> = combine(
+        stations.observeSelectedStation(),
+        chatStationOverride,
+    ) { selected, chatStationId -> stationFor(chatStationId) ?: selected }
+        .distinctUntilChanged()
+
+    private fun stationFor(id: StationId?): Station? =
+        id?.let { wanted -> stations.availableStations().firstOrNull { it.id == wanted } }
 
     @Volatile
     private var latestOnAir: NowPlayingState? = null
@@ -219,11 +240,14 @@ class MainViewModel(
         stations.observeStations(),
         stations.observeSelectedStation(),
         stations.observeStationPreferences(),
-        ::StationSelectionContent,
-    )
+        chatStationOverride,
+        chatOpenRequests,
+    ) { all, selected, preferences, chatStationId, chatOpenRequest ->
+        StationSelectionContent(all, selected, preferences, stationFor(chatStationId) ?: selected, chatOpenRequest)
+    }
 
     private val selectedQueue = combine(
-        stations.observeSelectedStation(),
+        shownStation,
         destination,
     ) { station, selectedDestination -> station to selectedDestination }
         .flatMapLatest { (station, selectedDestination) ->
@@ -246,7 +270,7 @@ class MainViewModel(
         }
 
     private val selectedAuth = combine(
-        stations.observeSelectedStation(),
+        shownStation,
         accounts,
     ) { selected, accountStates ->
         accountStates.firstOrNull { it.station.id == selected.id }?.auth ?: AuthState(selected.id)
@@ -255,7 +279,7 @@ class MainViewModel(
     private val authContent = combine(selectedAuth, accounts, ::AuthContent)
 
     private val selectedListenerActivity = combine(
-        stations.observeSelectedStation(),
+        shownStation,
         destination,
     ) { station, selectedDestination -> station to selectedDestination }
         .flatMapLatest { (station, selectedDestination) ->
@@ -271,7 +295,7 @@ class MainViewModel(
     private val safetyState = communitySafety.observeSafety()
 
     private val selectedChat = combine(
-        stations.observeSelectedStation(),
+        shownStation,
         destination,
         safetyState,
         selectedAuth,
@@ -318,11 +342,11 @@ class MainViewModel(
         SelectedChat(state, drafts[state.stationId].orEmpty())
     }
 
-    private val selectedRequests = stations.observeSelectedStation()
+    private val selectedRequests = shownStation
         .flatMapLatest { station -> requests.observeRequests(station.id) }
 
     private val selectedFavorites = combine(
-        stations.observeSelectedStation(),
+        shownStation,
         destination,
     ) { station, selectedDestination -> station to selectedDestination }
         .flatMapLatest { (station, selectedDestination) ->
@@ -359,13 +383,13 @@ class MainViewModel(
         )
     }
 
-    private val selectedTrackActions = stations.observeSelectedStation()
+    private val selectedTrackActions = shownStation
         .flatMapLatest { station -> trackActions.observeTrackActions(station.id) }
 
-    private val selectedPrivateMessages = stations.observeSelectedStation()
+    private val selectedPrivateMessages = shownStation
         .flatMapLatest { station -> privateMessages.observeMessages(station.id) }
 
-    private val selectedExtras = stations.observeSelectedStation()
+    private val selectedExtras = shownStation
         .flatMapLatest { station -> extras.observeExtras(station.id) }
 
     private val listenerActions =
@@ -404,7 +428,8 @@ class MainViewModel(
         screenContent,
         safetyContent,
     ) { selection, playbackContent, content, screen, safety ->
-        val selected = selection.selected
+        val selected = selection.shown
+        val playing = selection.selected
         val selectedDestination = screen.destination
         val selectedQueueState = content.queue.takeIf { it.stationId == selected.id }
             ?: QueueState(selected.id)
@@ -423,8 +448,8 @@ class MainViewModel(
             stations = selection.all,
             selectedStation = selected,
             playback = playbackContent.state,
-            nowPlaying = shownNowPlaying(content.nowPlaying, screen.onAir, selected.id, playbackContent.state.status)
-                .withCommunityVisibility(selected.id, safety.safety),
+            nowPlaying = shownNowPlaying(content.nowPlaying, screen.onAir, playing.id, playbackContent.state.status)
+                .withCommunityVisibility(playing.id, safety.safety),
             queue = selectedQueueState.withCommunityVisibility(selected.id, safety.safety),
             auth = selectedAuthState,
             accounts = content.account.auth.accounts,
@@ -445,6 +470,8 @@ class MainViewModel(
             extras = content.extras.takeIf { it.stationId == selected.id }
                 ?.withCommunityVisibility(selected.id, safety.safety),
             album = screen.album?.takeIf { it.stationId == selected.id },
+            otherSelectedStation = playing.takeIf { it.id != selected.id },
+            chatOpenRequest = selection.chatOpenRequest,
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
@@ -482,7 +509,7 @@ class MainViewModel(
         viewModelScope.launch {
             // The Favorites tab loads whenever it shows a signed-in station whose list has not been read, however
             // the station, the tab, or the sign-in came about.
-            combine(stations.observeSelectedStation(), destination, selectedAuth, ::Triple)
+            combine(shownStation, destination, selectedAuth, ::Triple)
                 .flatMapLatest { (station, selectedDestination, account) ->
                     val shown = selectedDestination == MainDestination.Favorites &&
                         station.capabilities.supportsFavorites &&
@@ -504,6 +531,19 @@ class MainViewModel(
                         }
                     }
                 }
+        }
+        viewModelScope.launch {
+            // Request activity loads whenever More shows a signed-in station, however the station, the tab, or the
+            // sign-in came about.
+            combine(shownStation, destination, selectedAuth) { station, selectedDestination, account ->
+                station.id to (
+                    selectedDestination == MainDestination.More &&
+                        station.capabilities.supportsListenerActivity &&
+                        account.stationId == station.id && account.status == AuthStatus.SignedIn
+                    )
+            }
+                .distinctUntilChanged()
+                .collect { (stationId, shown) -> if (shown) launch { refreshListenerActivityIfStale(stationId) } }
         }
         viewModelScope.launch {
             stations.observeStations().collect { all ->
@@ -532,10 +572,49 @@ class MainViewModel(
     }
 
     fun selectStation(id: StationId) = viewModelScope.launch {
-        val current = stations.observeSelectedStation().first()
+        val current = shownStation.first()
         if (current.id != id) requests.cancelRequest(current.id)
+        chatStationOverride.value = null
         stations.selectStation(id)
     }
+
+    /**
+     * Shows a station's chat, as a mention notification asks, without changing the selected station or its audio.
+     * Screens covering Chat are closed. The profile editor and the message composer keep what was typed: they are
+     * left as they are, and show again with their own station.
+     */
+    fun openStationChat(id: StationId) = viewModelScope.launch {
+        val target = stationFor(id) ?: return@launch
+        val current = shownStation.first()
+        chatStationOverride.value = target.id
+        destination.value = MainDestination.Chat
+        chatOpenRequests.update { it + 1 }
+        albumBrowser.value = null
+        setOf(current.id, target.id).forEach { closeStationScreens(it) }
+        refreshUnreadPrivateMessages()
+    }
+
+    /** Leaves a mention's chat for the selected station's. */
+    fun showSelectedStationChat() {
+        chatStationOverride.value = null
+    }
+
+    private fun closeStationScreens(stationId: StationId) {
+        // Each closes on its own, so one station request still in flight does not hold up the others.
+        viewModelScope.launch { requests.cancelRequest(stationId) }
+        viewModelScope.launch { extras.closeProfile(stationId) }
+        viewModelScope.launch { extras.closeMemberFavorites(stationId) }
+        viewModelScope.launch { extras.closeHistory(stationId) }
+        viewModelScope.launch { extras.closeMembers(stationId) }
+        viewModelScope.launch { extras.closeAlbumReviews(stationId) }
+        viewModelScope.launch { trackActions.closeAlbumRating(stationId) }
+        viewModelScope.launch { privateMessages.closeMessage(stationId) }
+    }
+
+    fun reconcileChatMonitor() = viewModelScope.launch {
+        communityNotifications.reconcileForegroundChatMonitor()
+    }
+
     fun useLastStationAtStartup() = viewModelScope.launch { stations.useLastStationAtStartup() }
     fun setStartupStation(id: StationId) = viewModelScope.launch { stations.setStartupStation(id) }
     fun play() = playback.play()
@@ -545,19 +624,25 @@ class MainViewModel(
     fun setSleepTimer(durationMillis: Long) = playback.setSleepTimer(durationMillis)
     fun cancelSleepTimer() = playback.cancelSleepTimer()
     fun selectDestination(destination: MainDestination) {
+        val reselected = this.destination.value == destination
+        if (destination != MainDestination.Chat) chatStationOverride.value = null
         this.destination.value = destination
         refreshUnreadPrivateMessages()
-        if (destination == MainDestination.More) {
+        // Arriving on More is handled where it is observed; tapping it again is only seen here.
+        if (reselected && destination == MainDestination.More) {
             viewModelScope.launch {
-                val station = stations.observeSelectedStation().first()
-                if (
-                    station.capabilities.supportsListenerActivity &&
-                    auth.observeAuth(station.id).first().status == AuthStatus.SignedIn &&
-                    isStale(listenerActivity.observeActivity(station.id).first())
-                ) {
-                    listenerActivity.refresh(station.id)
-                }
+                val station = shownStation.first()
+                if (station.capabilities.supportsListenerActivity) refreshListenerActivityIfStale(station.id)
             }
+        }
+    }
+
+    private suspend fun refreshListenerActivityIfStale(stationId: StationId) {
+        if (
+            auth.observeAuth(stationId).first().status == AuthStatus.SignedIn &&
+            isStale(listenerActivity.observeActivity(stationId).first())
+        ) {
+            listenerActivity.refresh(stationId)
         }
     }
 
@@ -570,7 +655,7 @@ class MainViewModel(
     }
 
     fun refreshQueue() = viewModelScope.launch {
-        queue.refreshWhenAllowed(stations.observeSelectedStation().first().id)
+        queue.refreshWhenAllowed(shownStation.first().id)
     }
 
     fun refreshAuth(stationId: StationId) = viewModelScope.launch {
@@ -579,20 +664,20 @@ class MainViewModel(
 
     fun refreshChat() = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canViewCommunityContent) return@launch
-        chat.refreshFromUser(stations.observeSelectedStation().first().id)
+        chat.refreshFromUser(shownStation.first().id)
     }
 
     fun refreshFavorites() = viewModelScope.launch {
-        favorites.refresh(stations.observeSelectedStation().first().id)
+        favorites.refresh(shownStation.first().id)
     }
 
     fun refreshListenerActivity() = viewModelScope.launch {
-        listenerActivity.refresh(stations.observeSelectedStation().first().id)
+        listenerActivity.refresh(shownStation.first().id)
     }
 
     fun sendChatMessage(message: String) = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canContributeCommunityContent) return@launch
-        val stationId = stations.observeSelectedStation().first().id
+        val stationId = shownStation.first().id
         chat.sendMessage(stationId, message)
         clearSentDraft(stationId, chat.observeCachedChat(stationId).first().lastSent)
     }
@@ -611,7 +696,7 @@ class MainViewModel(
 
     fun loadChatEmoticons() = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canContributeCommunityContent) return@launch
-        chat.loadEmoticons(stations.observeSelectedStation().first().id)
+        chat.loadEmoticons(shownStation.first().id)
     }
 
     fun submitCommunityAgeScreen(year: Int, month: Int, day: Int) = viewModelScope.launch {
@@ -647,7 +732,7 @@ class MainViewModel(
     }
 
     fun beginAbuseReport(target: AbuseReportTarget) = viewModelScope.launch {
-        communitySafety.beginReport(stations.observeSelectedStation().first().id, target)
+        communitySafety.beginReport(shownStation.first().id, target)
     }
 
     fun retryAbuseReport() = viewModelScope.launch {
@@ -672,6 +757,8 @@ class MainViewModel(
         if (auth.observeAuth(stationId).first().status != AuthStatus.SignedIn) return@launch
         // A "sign in to see your favorites" answer from before this sign-in no longer applies.
         favorites.clear(stationId)
+        // On More, the signed-in station's activity is loaded by the observer of that screen.
+        if (destination.value == MainDestination.More && shownStation.first().id == stationId) return@launch
         if (stations.observeStations().first().firstOrNull { it.id == stationId }?.capabilities?.supportsListenerActivity == true) {
             listenerActivity.refresh(stationId)
         }
@@ -694,7 +781,7 @@ class MainViewModel(
     }
 
     fun openMemberProfile(username: String) = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val safety = communitySafety.observeSafety().first()
         if (
             !station.capabilities.supportsMemberProfiles ||
@@ -707,12 +794,12 @@ class MainViewModel(
     }
 
     fun closeMemberProfile() = viewModelScope.launch {
-        extras.closeProfile(stations.observeSelectedStation().first().id)
+        extras.closeProfile(shownStation.first().id)
     }
 
     /** Opens the public favorites list of the member whose profile card is showing. */
     fun openMemberFavorites() = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val safety = communitySafety.observeSafety().first()
         val profile = extras.observeExtras(station.id).first().profile.profile ?: return@launch
         val memberNumber = profile.memberNumber ?: return@launch
@@ -734,7 +821,7 @@ class MainViewModel(
     }
 
     fun closeMemberFavorites() = viewModelScope.launch {
-        extras.closeMemberFavorites(stations.observeSelectedStation().first().id)
+        extras.closeMemberFavorites(shownStation.first().id)
     }
 
     fun openPlayedHistory() {
@@ -743,17 +830,17 @@ class MainViewModel(
     }
 
     fun loadPlayedHistory(date: java.time.LocalDate, startHour: Int) = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         if (!station.capabilities.supportsPlayedHistoryArchive) return@launch
         extras.loadHistory(station.id, date, startHour)
     }
 
     fun closePlayedHistory() = viewModelScope.launch {
-        extras.closeHistory(stations.observeSelectedStation().first().id)
+        extras.closeHistory(shownStation.first().id)
     }
 
     fun refreshStationNews() = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         if (!station.capabilities.supportsStationNews) return@launch
         extras.refreshNews(station.id)
     }
@@ -769,7 +856,7 @@ class MainViewModel(
     }
 
     fun closePrivateMessage() = viewModelScope.launch {
-        privateMessages.closeMessage(stations.observeSelectedStation().first().id)
+        privateMessages.closeMessage(shownStation.first().id)
     }
 
     fun replyToPrivateMessage() = viewModelScope.launch {
@@ -788,7 +875,7 @@ class MainViewModel(
     }
 
     fun updatePrivateMessageDraft(subject: String, body: String, reviewing: Boolean) = viewModelScope.launch {
-        privateMessages.updateDraft(stations.observeSelectedStation().first().id, subject, body, reviewing)
+        privateMessages.updateDraft(shownStation.first().id, subject, body, reviewing)
     }
 
     fun editUnsentPrivateMessage() = viewModelScope.launch {
@@ -797,7 +884,7 @@ class MainViewModel(
     }
 
     fun cancelPrivateMessage() = viewModelScope.launch {
-        privateMessages.cancelCompose(stations.observeSelectedStation().first().id)
+        privateMessages.cancelCompose(shownStation.first().id)
     }
 
     /**
@@ -833,12 +920,12 @@ class MainViewModel(
     }
 
     fun closeAlbumRating() = viewModelScope.launch {
-        trackActions.closeAlbumRating(stations.observeSelectedStation().first().id)
+        trackActions.closeAlbumRating(shownStation.first().id)
     }
 
     /** The selected station when it has the capability and the listener is signed in to it. */
     private suspend fun signedInStation(hasCapability: (StationCapabilities) -> Boolean): Station? {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val signedIn = auth.observeAuth(station.id).first().status == AuthStatus.SignedIn
         return station.takeIf { hasCapability(it.capabilities) && signedIn }
     }
@@ -853,7 +940,7 @@ class MainViewModel(
 
     /** Opens an album's page: its tracks, their request status, and the album rating. */
     fun openAlbum(albumId: String, title: String?, artworkUrl: String?) = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         if (!station.capabilities.supportsRequests || !albumId.matches(ALBUM_ID)) return@launch
         albumBrowser.value = AlbumBrowserState(station.id, albumId, title, artworkUrl)
         if (station.capabilities.supportsAlbumReviews) launch { extras.openAlbumReviews(station.id, albumId) }
@@ -862,18 +949,18 @@ class MainViewModel(
 
     fun closeAlbum() {
         albumBrowser.value = null
-        viewModelScope.launch { extras.closeAlbumReviews(stations.observeSelectedStation().first().id) }
+        viewModelScope.launch { extras.closeAlbumReviews(shownStation.first().id) }
     }
 
     fun reloadAlbumReviews() = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val albumId = albumBrowser.value?.albumId ?: return@launch
         if (!station.capabilities.supportsAlbumReviews) return@launch
         extras.openAlbumReviews(station.id, albumId)
     }
 
     fun refreshRecentlyAdded() = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         if (!station.capabilities.supportsRecentlyAdded) return@launch
         extras.refreshRecentlyAdded(station.id)
     }
@@ -894,11 +981,11 @@ class MainViewModel(
     }
 
     fun closeMembers() = viewModelScope.launch {
-        extras.closeMembers(stations.observeSelectedStation().first().id)
+        extras.closeMembers(shownStation.first().id)
     }
 
     fun refreshCalendar() = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         if (!station.capabilities.supportsCalendar) return@launch
         extras.refreshCalendar(station.id)
     }
@@ -909,7 +996,7 @@ class MainViewModel(
     }
 
     fun updateProfileDraft(profile: EditableProfile) = viewModelScope.launch {
-        extras.updateProfileDraft(stations.observeSelectedStation().first().id, profile)
+        extras.updateProfileDraft(shownStation.first().id, profile)
     }
 
     fun saveProfile(profile: EditableProfile) = viewModelScope.launch {
@@ -918,7 +1005,7 @@ class MainViewModel(
     }
 
     fun closeProfileEditor() = viewModelScope.launch {
-        extras.closeProfileEditor(stations.observeSelectedStation().first().id)
+        extras.closeProfileEditor(shownStation.first().id)
     }
 
     fun refreshRankedFavorites() = viewModelScope.launch {
@@ -964,7 +1051,7 @@ class MainViewModel(
 
     /** The selected station when it has the capability and community content may be shown. */
     private suspend fun communityStation(hasCapability: (StationCapabilities) -> Boolean): Station? {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val safety = communitySafety.observeSafety().first()
         return station.takeIf { hasCapability(it.capabilities) && safety.canViewCommunityContent }
     }
@@ -976,23 +1063,23 @@ class MainViewModel(
     }
 
     fun searchRequests(query: String, field: RequestSearchField) = viewModelScope.launch {
-        requests.search(stations.observeSelectedStation().first().id, query, field)
+        requests.search(shownStation.first().id, query, field)
     }
 
     fun suggestRequest(mode: RequestSuggestionMode) = viewModelScope.launch {
-        requests.suggest(stations.observeSelectedStation().first().id, mode)
+        requests.suggest(shownStation.first().id, mode)
     }
 
     fun loadMoreRequestResults() = viewModelScope.launch {
-        requests.loadMoreResults(stations.observeSelectedStation().first().id)
+        requests.loadMoreResults(shownStation.first().id)
     }
 
     fun openRequestSearchResult(target: RequestSearchTarget) = viewModelScope.launch {
-        requests.openSearchResult(stations.observeSelectedStation().first().id, target)
+        requests.openSearchResult(shownStation.first().id, target)
     }
 
     fun prepareSongRequest(songId: String) = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val account = auth.observeAuth(station.id).first()
         if (station.capabilities.supportsRequests && account.status == AuthStatus.SignedIn && !account.displayName.isNullOrBlank()) {
             requests.prepareRequest(station.id, songId, account.displayName)
@@ -1000,7 +1087,7 @@ class MainViewModel(
     }
 
     fun prepareFavoriteRequest(track: FavoriteTrack) = viewModelScope.launch {
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val account = auth.observeAuth(station.id).first()
         if (station.capabilities.supportsRequests && account.status == AuthStatus.SignedIn && !account.displayName.isNullOrBlank()) {
             track.requestTrack?.let { requests.prepareRequest(station.id, it, account.displayName) }
@@ -1008,16 +1095,17 @@ class MainViewModel(
     }
 
     fun cancelSongRequest() = viewModelScope.launch {
-        requests.cancelRequest(stations.observeSelectedStation().first().id)
+        requests.cancelRequest(shownStation.first().id)
     }
 
     fun confirmSongRequest(message: String) = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canContributeCommunityContent) return@launch
-        val station = stations.observeSelectedStation().first()
+        val station = shownStation.first()
         val stationId = station.id
         // Queue is the confirmation surface. Navigate immediately; the result remains
         // station-authoritative and the refresh below renders the final queue state.
-        destination.value = MainDestination.Queue
+        // On a mention's chat the listener stays there, where the result shows: the Queue would be another station's.
+        if (chatStationOverride.value == null) destination.value = MainDestination.Queue
         // A request made from an album page or a member's favorites list leaves it, so the Queue is what the
         // listener sees.
         albumBrowser.value = null
@@ -1151,6 +1239,8 @@ private data class StationSelectionContent(
     val all: List<Station>,
     val selected: Station,
     val preferences: LocalStationPreferences,
+    val shown: Station,
+    val chatOpenRequest: Int,
 )
 
 private data class AuthContent(

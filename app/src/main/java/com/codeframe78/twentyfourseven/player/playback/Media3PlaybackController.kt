@@ -29,6 +29,7 @@ import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.google.common.util.concurrent.Futures
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,7 @@ class Media3PlaybackController(
     }
 
     private var controller: MediaController? = null
+    private val ready = CompletableDeferred<Unit>()
     private var selectedStation: Station? = null
     private val listening = LocalListening { castPlayback.recordLocalPlaybackIntent(it) }
     private val playRequested get() = listening.playRequested
@@ -147,17 +149,21 @@ class Media3PlaybackController(
                         if (!castPlayback.isCastSessionActive()) selectedStation?.let(::setStationMediaItems)
                         updateSleepTimerState(connected.sessionExtras)
                         updateState()
+                        ready.complete(Unit)
                     }
                     .onFailure { error ->
                         stateFlow.value = stateFlow.value.copy(
                             status = PlaybackStatus.Error,
                             errorMessage = error.message ?: "Unable to connect to playback service",
                         )
+                        ready.complete(Unit)
                     }
             },
             mainExecutor,
         )
     }
+
+    override suspend fun awaitReady() = ready.await()
 
     override fun selectStation(station: Station) {
         if (selectedStation?.id == station.id) return

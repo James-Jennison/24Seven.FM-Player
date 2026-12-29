@@ -1099,6 +1099,128 @@ class MainViewModelTest {
         assertEquals(emptyList<MemberSummary>(), hidden.members.members)
     }
 
+    @Test
+    fun `a mention opens that station's chat and leaves the selected station and its audio alone`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val playback = FakePlaybackController()
+        val chat = FakeChatRepository()
+        val auth = FakeAuthRepository().apply {
+            emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+            emit(AuthState(dfm, AuthStatus.SignedIn, "Metalhead"))
+        }
+        val extras = FakeExtrasRepository(StationExtrasState(sst))
+        val viewModel = MainViewModel(
+            stations,
+            playback,
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            chat,
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.openStationChat(dfm)
+        advanceUntilIdle()
+
+        assertEquals(listOf(sst), playback.selectedStations)
+        assertEquals(sst, stations.observeSelectedStation().first().id)
+        assertEquals(0, playback.stopCalls + playback.playCalls + playback.pauseCalls)
+        val shown = viewModel.uiState.value
+        assertEquals(MainDestination.Chat, shown.destination)
+        assertEquals(dfm, shown.selectedStation?.id)
+        assertEquals(sst, shown.otherSelectedStation?.id)
+        assertEquals("Metalhead", shown.auth?.displayName)
+        assertEquals(dfm, shown.chat?.stationId)
+        assertEquals(1, shown.chatOpenRequest)
+        // The screens that were covering Chat are closed, on the station left and the one shown.
+        assertEquals(2, extras.historyCloses)
+        assertEquals(2, extras.memberCloses)
+
+        viewModel.sendChatMessage("hello")
+        advanceUntilIdle()
+        assertEquals(dfm, chat.sentStation)
+
+        viewModel.selectDestination(MainDestination.Player)
+        advanceUntilIdle()
+        assertEquals(sst, viewModel.uiState.value.selectedStation?.id)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+        assertEquals(listOf(sst), playback.selectedStations)
+    }
+
+    @Test
+    fun `a mention for the selected station opens its chat without a second station, and choosing a station ends it`() =
+        runTest(dispatcher) {
+            val stations = BootstrapStationRepository().apply { selectStation(StationId("sst")) }
+            val viewModel = MainViewModel(
+                stations,
+                FakePlaybackController(),
+                FakeNowPlayingRepository(),
+                FakeQueueRepository(),
+                FakeAuthRepository(),
+                FakeChatRepository(),
+                UnavailableSongRequestRepository(),
+                UnavailableFavoriteTracksRepository(),
+                UnavailableListenerActivityRepository(),
+                enabledSafetyRepository(),
+            )
+            backgroundScope.launch { viewModel.uiState.collect() }
+
+            // A cold start: the tap arrives before anything has been observed.
+            viewModel.openStationChat(StationId("sst"))
+            advanceUntilIdle()
+            assertEquals(MainDestination.Chat, viewModel.uiState.value.destination)
+            assertNull(viewModel.uiState.value.otherSelectedStation)
+
+            viewModel.openStationChat(StationId("dfm"))
+            advanceUntilIdle()
+            viewModel.selectStation(StationId("afm"))
+            advanceUntilIdle()
+            assertEquals("afm", viewModel.uiState.value.selectedStation?.id?.value)
+            assertNull(viewModel.uiState.value.otherSelectedStation)
+        }
+
+    @Test
+    fun `request activity loads when the station or the sign-in changes while More is shown`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val auth = FakeAuthRepository().apply { emit(AuthState(dfm, AuthStatus.SignedIn, "Listener")) }
+        val activity = FakeListenerActivityRepository()
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            activity,
+            enabledSafetyRepository(),
+        )
+        viewModel.selectDestination(MainDestination.More)
+        advanceUntilIdle()
+        assertEquals(emptyList<StationId>(), activity.refreshedStations)
+
+        // The session is restored after More was opened.
+        auth.emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+        advanceUntilIdle()
+        assertEquals(listOf(sst), activity.refreshedStations)
+
+        // A shortcut or the widget changes the station while More stays up.
+        stations.selectStation(dfm)
+        advanceUntilIdle()
+        assertEquals(listOf(sst, dfm), activity.refreshedStations)
+    }
+
     private class FakeExtrasRepository(
         private val state: StationExtrasState,
     ) : StationExtrasRepository by UnavailableStationExtrasRepository {

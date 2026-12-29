@@ -18,6 +18,9 @@ interface AuthRepository {
 
     suspend fun restoreSession(stationId: StationId)
 
+    /** Asks the station whether it still honours a signed-in session; the state becomes Expired when it does not. */
+    suspend fun verifySession(stationId: StationId) = Unit
+
     suspend fun refreshChallenge(stationId: StationId)
 
     /** Credentials are transient inputs and must never be persisted or logged. */

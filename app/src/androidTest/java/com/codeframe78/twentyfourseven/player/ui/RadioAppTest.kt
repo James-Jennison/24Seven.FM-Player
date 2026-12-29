@@ -2150,6 +2150,35 @@ class RadioAppTest {
         composeRule.onNodeWithTag("favorite_tracks_list").performScrollToNode(hasContentDescription("Clear filter"))
     }
 
+    @Test
+    fun anotherStationsChatSaysWhichStationItIsAndOffersTheSelectedOne() {
+        var shownSelected = 0
+        val death = station.copy(id = StationId("dfm"), name = "Death.FM", shortName = "Death")
+        composeRule.setContent {
+            MaterialTheme {
+                RadioApp(
+                    state = sampleState().copy(
+                        selectedStation = death,
+                        otherSelectedStation = station,
+                        destination = MainDestination.Chat,
+                        playback = PlaybackState(status = PlaybackStatus.Playing),
+                    ),
+                    onSelectStation = {},
+                    onSelectDestination = {},
+                    onPlay = {},
+                    onPause = {},
+                    onStop = {},
+                    onRefreshQueue = {},
+                    onShowSelectedStationChat = { shownSelected++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(otherStationChatNotice(death.name, station.name, isPlaying = true)).assertIsDisplayed()
+        composeRule.onNodeWithTag("show_selected_station_chat").performClick()
+        assertEquals(1, shownSelected)
+    }
+
     private fun sampleState() = MainUiState(
         stations = listOf(station),
         selectedStation = station,

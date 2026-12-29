@@ -134,6 +134,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.clip
+import com.codeframe78.twentyfourseven.player.playback.keepsListening
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.clickable
@@ -311,6 +312,7 @@ internal fun RadioApp(
     albumActions: AlbumActions = AlbumActions(),
     onChatDraftChange: (StationId, String) -> Unit = { _, _ -> },
     onLoadMoreRequestResults: () -> Unit = {},
+    onShowSelectedStationChat: () -> Unit = {},
 ) {
     val profileOpener = stationExtrasActions.onOpenProfile.takeIf {
         state.selectedStation?.capabilities?.supportsMemberProfiles == true &&
@@ -318,6 +320,11 @@ internal fun RadioApp(
     }
     val albumOpener = albumActions.onOpen.takeIf { state.selectedStation?.capabilities?.supportsRequests == true }
     var showMessages by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    var closedForChatRequest by rememberSaveable { mutableStateOf(state.chatOpenRequest) }
+    LaunchedEffect(state.chatOpenRequest) {
+        if (state.chatOpenRequest > closedForChatRequest) showMessages = false
+        closedForChatRequest = state.chatOpenRequest
+    }
     val messagesOpener: (() -> Unit)? = if (state.selectedStation?.capabilities?.supportsPrivateMessages == true) {
         { showMessages = true }
     } else {
@@ -330,6 +337,7 @@ internal fun RadioApp(
         LocalMemberProfileOpener provides profileOpener,
         LocalAlbumOpener provides albumOpener,
         LocalMessagesOpener provides messagesOpener,
+        LocalShowSelectedStationChat provides onShowSelectedStationChat,
     ) {
         // A confirmed request shows its result in the Queue, so the messages screen it may have started from closes.
         val confirmRequest: (String) -> Unit = { message ->
@@ -385,6 +393,11 @@ private fun RadioAppContent(
     trackActions: TrackActions,
 ) {
     var showTerms by rememberSaveable { mutableStateOf(false) }
+    var closedTermsForChatRequest by rememberSaveable { mutableStateOf(state.chatOpenRequest) }
+    LaunchedEffect(state.chatOpenRequest) {
+        if (state.chatOpenRequest > closedTermsForChatRequest) showTerms = false
+        closedTermsForChatRequest = state.chatOpenRequest
+    }
     // One place holds what each tab has typed or chosen while another tab is shown.
     val destinationStates = rememberSaveableStateHolder()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -637,11 +650,57 @@ private fun DestinationContent(
             onCancelRequest = onCancelRequest,
             onOpenAccount = { onSelectDestination(MainDestination.More) },
         )
-        MainDestination.Chat -> ChatScreen(state, padding, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, communitySafetyActions, onReviewTerms)
+        MainDestination.Chat -> OtherStationChatFrame(state, padding) { chatPadding ->
+            ChatScreen(state, chatPadding, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, communitySafetyActions, onReviewTerms)
+        }
         MainDestination.Queue -> QueueScreen(state, padding, onRefreshQueue, communitySafetyActions)
         MainDestination.More -> MoreScreen(state, padding, onRefreshAuth, onSignIn, onSignOut, onRefreshListenerActivity, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, diagnosticUi, feedbackUi, onOpenAppGuide, onReviewTerms)
     }
 }
+
+/**
+ * While Chat shows a station other than the selected one, says so above whatever the chat shows, so nobody sends to
+ * a station they did not mean to.
+ */
+@Composable
+private fun OtherStationChatFrame(
+    state: MainUiState,
+    padding: PaddingValues,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val playing = state.otherSelectedStation
+    val shown = state.selectedStation
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        if (playing != null && shown != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .testTag("other_station_chat_banner"),
+            ) {
+                Text(
+                    otherStationChatNotice(shown.name, playing.name, state.playback.status.keepsListening),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                TextButton(
+                    onClick = LocalShowSelectedStationChat.current,
+                    modifier = Modifier.align(Alignment.End).testTag("show_selected_station_chat"),
+                ) { Text("Show ${playing.name} chat", color = MaterialTheme.colorScheme.onTertiaryContainer) }
+            }
+        }
+        // The content keeps one place in the composition, so what is typed survives the banner coming and going.
+        Box(Modifier.weight(1f).fillMaxWidth()) { content(PaddingValues(0.dp)) }
+    }
+}
+
+internal fun otherStationChatNotice(shownName: String, selectedName: String, isPlaying: Boolean): String {
+    val selected = if (isPlaying) "is still playing" else "is still your selected station"
+    return "This is $shownName chat, and messages you send go there. $selectedName $selected."
+}
+
+private val LocalShowSelectedStationChat = staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 private fun ChatScreen(

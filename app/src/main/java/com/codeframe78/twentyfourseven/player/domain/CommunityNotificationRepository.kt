@@ -33,6 +33,9 @@ interface CommunityNotificationRepository {
     /** User-controlled, one-station monitor while the app is closed. */
     suspend fun setForegroundChatMonitorEnabled(stationId: StationId, enabled: Boolean) = Unit
 
+    /** Turns the closed-app monitor's setting off when a restart, update or force stop has ended the monitor. */
+    suspend fun reconcileForegroundChatMonitor() = Unit
+
     fun processChatSnapshot(snapshot: ChatMentionSnapshot)
 }
 

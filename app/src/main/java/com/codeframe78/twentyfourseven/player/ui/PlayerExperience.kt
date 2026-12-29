@@ -1318,10 +1318,12 @@ internal fun PersistentMiniPlayer(
     onPlay: () -> Unit,
     onPause: () -> Unit,
 ) {
-    val palette = stationPalette(state.selectedStation?.id)
+    // The mini player is about the audio, so a mention's chat for another station does not change it.
+    val station = state.otherSelectedStation ?: state.selectedStation
+    val palette = stationPalette(station?.id)
     val artworkUrl = preferredPlayerArtworkUrl(
         nowPlayingArtworkUrl = state.nowPlaying.artworkUrl,
-        station = state.selectedStation,
+        station = station,
     )
     val hasAlbumArtwork = !state.nowPlaying.artworkUrl.isNullOrBlank()
     val tint = palette.glow.copy(alpha = if (isSystemInDarkTheme()) 0.55f else 0.14f)
@@ -1347,13 +1349,13 @@ internal fun PersistentMiniPlayer(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    state.nowPlaying.displayTitle ?: stationTagline(state.selectedStation),
+                    state.nowPlaying.displayTitle ?: stationTagline(station),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    state.selectedStation?.shortName.orEmpty(),
+                    station?.shortName.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.themedAccent(),
                     maxLines = 1,
@@ -1362,7 +1364,7 @@ internal fun PersistentMiniPlayer(
             }
             FilledIconButton(
                 onClick = if (state.playback.status.isActive) onPause else onPlay,
-                enabled = state.selectedStation?.streams?.isNotEmpty() == true,
+                enabled = station?.streams?.isNotEmpty() == true,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = palette.themedAccent(),
                     contentColor = palette.onAccent(),

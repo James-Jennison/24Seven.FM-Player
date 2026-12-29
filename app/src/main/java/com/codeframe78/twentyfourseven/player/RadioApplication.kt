@@ -49,13 +49,13 @@ import com.codeframe78.twentyfourseven.player.domain.PlaybackController
 import com.codeframe78.twentyfourseven.player.domain.PlaybackState
 import com.codeframe78.twentyfourseven.player.playback.ListenerControls
 import com.codeframe78.twentyfourseven.player.playback.Media3PlaybackController
+import com.codeframe78.twentyfourseven.player.playback.surfacePlaybackState
 import com.codeframe78.twentyfourseven.player.shortcuts.StationShortcuts
 import com.codeframe78.twentyfourseven.player.widget.NowPlayingWidget
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
+import java.io.File
+import kotlin.concurrent.thread
 
 class RadioApplication : Application(), SingletonImageLoader.Factory {
     val appContainer by lazy { AppContainer(this) }
@@ -69,10 +69,14 @@ class RadioApplication : Application(), SingletonImageLoader.Factory {
                 add(GifDecoder.Factory())
             }
         }
+        // Member avatars, flags and badges are shown from memory only, as the privacy notice says.
+        .diskCache { null }
         .build()
 
     override fun onCreate() {
         super.onCreate()
+        // Versions up to 1.0.3 kept downloaded pictures in this folder.
+        thread { File(cacheDir, "coil3_disk_cache").deleteRecursively() }
         NowPlayingWidget.observe(this, appContainer)
         StationShortcuts.observe(this, appContainer)
     }
@@ -103,13 +107,12 @@ class AppContainer(application: Application) {
             .also { createdPlaybackController.value = it }
     }
 
-    /**
-     * Playback state for surfaces that must not start the playback service just to read it: idle until something
-     * else has created the controller.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
+    /** What the playback service is doing, written by the service whether or not the app has a controller. */
+    val servicePlaybackState = MutableStateFlow(PlaybackState())
+
+    /** Playback state for surfaces that must not start the playback service just to read it. */
     fun observePlaybackState(): Flow<PlaybackState> =
-        createdPlaybackController.flatMapLatest { it?.state ?: flowOf(PlaybackState()) }
+        surfacePlaybackState(createdPlaybackController, servicePlaybackState)
 
     /** Play, stop and station changes for the widget, the Quick Settings tile and the launcher shortcuts. */
     val listenerControls = ListenerControls(stationRepository, playback = { playbackController })
