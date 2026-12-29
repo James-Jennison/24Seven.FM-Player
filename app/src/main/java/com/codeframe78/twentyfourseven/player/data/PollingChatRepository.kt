@@ -1,8 +1,10 @@
 package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
+import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.ChatState
+import com.codeframe78.twentyfourseven.player.domain.SentChatMessage
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -26,10 +28,15 @@ class PollingChatRepository internal constructor(
     private val remote: ChatRemoteDataSource,
     private val pollIntervalMillis: Long = MINIMUM_POLL_INTERVAL_MILLIS,
     private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val wallClockMillis: () -> Long = { System.currentTimeMillis() },
 ) : ChatRepository {
     private val states = ConcurrentHashMap<StationId, MutableStateFlow<ChatState>>()
     private val locks = ConcurrentHashMap<StationId, Mutex>()
     private val lastAttempts = ConcurrentHashMap<StationId, Long>()
+    private val failedReads = ConcurrentHashMap.newKeySet<StationId>()
+    private val unconfirmedSends = ConcurrentHashMap<StationId, UnconfirmedSend>()
+
+    private class UnconfirmedSend(val text: String, val isShownIn: (List<ChatMessage>) -> Boolean)
 
     init {
         require(pollIntervalMillis >= MINIMUM_POLL_INTERVAL_MILLIS)
@@ -53,30 +60,62 @@ class PollingChatRepository internal constructor(
 
     override fun observeCachedChat(stationId: StationId): Flow<ChatState> = state(stationId).asStateFlow()
 
-    override suspend fun refresh(stationId: StationId) {
+    override suspend fun refresh(stationId: StationId) = read(stationId, userRequested = false)
+
+    override suspend fun refreshFromUser(stationId: StationId) = read(stationId, userRequested = true)
+
+    private suspend fun read(stationId: StationId, userRequested: Boolean) {
         lock(stationId).withLock {
             val now = elapsedRealtimeMillis()
-            val lastAttempt = lastAttempts[stationId]
-            if (lastAttempt != null && now - lastAttempt < MINIMUM_POLL_INTERVAL_MILLIS) return
-            lastAttempts[stationId] = now
             val state = state(stationId)
+            val lastAttempt = lastAttempts[stationId]
+            // A failed read may be tried again sooner: nothing was received from it.
+            val floor = if (stationId in failedReads) FAILED_READ_RETRY_MILLIS else MINIMUM_POLL_INTERVAL_MILLIS
+            if (lastAttempt != null && now - lastAttempt < floor) {
+                if (userRequested) {
+                    val seconds = (floor - (now - lastAttempt) + 999) / 1_000
+                    val reason = if (stationId in failedReads) "Chat was just tried." else "Chat was just updated."
+                    state.update { it.copy(refreshNotice = "$reason You can refresh again in $seconds s.") }
+                }
+                return
+            }
+            lastAttempts[stationId] = now
             if (state.value.status != ChatLoadStatus.Ready) {
-                state.value = state.value.copy(status = ChatLoadStatus.Loading, errorMessage = null)
+                state.update { it.copy(status = ChatLoadStatus.Loading, errorMessage = null, refreshNotice = null) }
             }
             // A started read always finishes, even when its observer goes away: the result reaches the next
             // observer through the shared state, and the station still sees one read per interval.
             runCatching { withContext(NonCancellable) { remote.fetch(stationId) } }
-                // A read never touches the send fields: a message may be waiting for this read to finish.
+                // A read leaves the send fields alone unless it answers for an unconfirmed send: a new message
+                // may be waiting for this read to finish.
                 .onSuccess { messages ->
-                    state.update { it.copy(status = ChatLoadStatus.Ready, messages = messages, errorMessage = null) }
+                    failedReads -= stationId
+                    val unconfirmed = unconfirmedSends[stationId]
+                    val shown = unconfirmed?.takeIf { it.isShownIn(messages) }
+                    if (shown != null) unconfirmedSends -= stationId
+                    state.update {
+                        val read = it.copy(
+                            status = ChatLoadStatus.Ready,
+                            messages = messages,
+                            errorMessage = null,
+                            refreshNotice = null,
+                            lastUpdatedAtEpochMillis = wallClockMillis(),
+                            isAwaitingSendCheck = false,
+                        )
+                        if (shown == null) read else read.copy(sendErrorMessage = null, lastSent = it.nextSent(shown.text))
+                    }
                 }
                 .onFailure {
-                    if (state.value.status != ChatLoadStatus.Ready) {
-                        state.update {
+                    failedReads += stationId
+                    state.update {
+                        if (it.status == ChatLoadStatus.Ready) {
+                            it.copy(errorMessage = "Chat could not be refreshed. Showing earlier messages.", refreshNotice = null)
+                        } else {
                             it.copy(
                                 status = ChatLoadStatus.Error,
                                 messages = emptyList(),
                                 errorMessage = "Chat could not be refreshed.",
+                                refreshNotice = null,
                             )
                         }
                     }
@@ -88,6 +127,7 @@ class PollingChatRepository internal constructor(
         val value = message.trim()
         val wire = value.toStationChatWire()
         val state = state(stationId)
+        if (state.value.isAwaitingSendCheck) return
         val validationError = when {
             value.isEmpty() -> "Enter a message."
             value.length > MAX_MESSAGE_CHARACTERS -> "Messages can be up to 255 characters."
@@ -104,14 +144,36 @@ class PollingChatRepository internal constructor(
         if (state.getAndUpdate { it.copy(isSending = true, sendErrorMessage = null) }.isSending) return
         try {
             lock(stationId).withLock {
+                unconfirmedSends -= stationId
                 runCatching { remote.send(stationId, wire) }
                     .onSuccess { messages ->
                         lastAttempts[stationId] = elapsedRealtimeMillis()
-                        state.update { ChatState(stationId, ChatLoadStatus.Ready, messages, emoticons = it.emoticons) }
+                        failedReads -= stationId
+                        state.update {
+                            ChatState(
+                                stationId,
+                                ChatLoadStatus.Ready,
+                                messages,
+                                emoticons = it.emoticons,
+                                lastUpdatedAtEpochMillis = wallClockMillis(),
+                                lastSent = it.nextSent(value),
+                            )
+                        }
                     }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
-                        state.update { it.copy(isSending = false, sendErrorMessage = error.toChatSendMessage()) }
+                        if (error is ChatSendException.NotConfirmed) {
+                            unconfirmedSends[stationId] = UnconfirmedSend(value, error.isShownIn)
+                            // The next read is what tells the user whether it arrived, so it need not wait.
+                            lastAttempts -= stationId
+                        }
+                        state.update {
+                            it.copy(
+                                isSending = false,
+                                sendErrorMessage = error.toChatSendMessage(),
+                                isAwaitingSendCheck = error is ChatSendException.NotConfirmed,
+                            )
+                        }
                     }
             }
         } finally {
@@ -119,6 +181,8 @@ class PollingChatRepository internal constructor(
             state.update { if (it.isSending) it.copy(isSending = false) else it }
         }
     }
+
+    private fun ChatState.nextSent(text: String) = SentChatMessage((lastSent?.sequence ?: 0) + 1, text)
 
     override suspend fun loadEmoticons(stationId: StationId) {
         val state = state(stationId)
@@ -142,7 +206,9 @@ class PollingChatRepository internal constructor(
             "Not sent: the station says you are signed out. Sign in again from More, then send it again."
         is ChatSendException.NotConfirmed ->
             "The station did not confirm this message. Check the chat before you send it again."
-        else -> "Not sent: the station's chat page could not be read. Your message is still here; try again."
+        else ->
+            "Not sent: the station's chat page could not be loaded. Check your connection. " +
+                "Your message is still here; try again."
     }
 
     private fun state(stationId: StationId): MutableStateFlow<ChatState> =
@@ -152,6 +218,7 @@ class PollingChatRepository internal constructor(
 
     internal companion object {
         const val MINIMUM_POLL_INTERVAL_MILLIS = 30_000L
+        const val FAILED_READ_RETRY_MILLIS = 5_000L
         const val MAX_MESSAGE_CHARACTERS = 255
     }
 }

@@ -20,7 +20,10 @@ internal class ChatPostFormParser {
         val source = frames.single().absUrl("src")
         val uri = URI(source)
         val expected = URI(origin)
-        if (uri.host.equals(expected.host, ignoreCase = true) && uri.path == SIGNED_OUT_PATH) {
+        if (
+            uri.scheme == "https" && uri.host.equals(expected.host, ignoreCase = true) &&
+            uri.port == expected.port && uri.path == SIGNED_OUT_PATH
+        ) {
             throw ChatSendException.NotSignedIn()
         }
         if (

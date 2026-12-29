@@ -7,11 +7,22 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.io.IOException
 import java.net.URI
 
 internal class ChatResponseParser {
-    fun parse(html: String, baseUrl: String): List<ChatMessage> = Jsoup.parse(html, baseUrl)
-        .select(".msg-row")
+    fun parse(html: String, baseUrl: String): List<ChatMessage> {
+        val document = Jsoup.parse(html, baseUrl)
+        val rows = document.select(".msg-row")
+        // A page without rows is an empty chat only if it is the chat page. A maintenance or challenge page
+        // served as 200 must fail, so that the messages already shown are kept.
+        if (rows.isEmpty() && !document.body().hasClass("view") && document.title() != CHAT_PAGE_TITLE) {
+            throw IOException("Station chat page was not recognized")
+        }
+        return parseRows(rows, baseUrl)
+    }
+
+    private fun parseRows(rows: List<Element>, baseUrl: String): List<ChatMessage> = rows
         .take(MAX_MESSAGES)
         .mapNotNull { row ->
             val authorElement = row.children().firstOrNull { element ->
@@ -87,6 +98,7 @@ internal class ChatResponseParser {
     }
 
     private companion object {
+        const val CHAT_PAGE_TITLE = "ClearChat View"
         const val MAX_MESSAGES = 50
         const val MAX_AUTHOR_CHARACTERS = 64
         const val MAX_MESSAGE_CHARACTERS = 255

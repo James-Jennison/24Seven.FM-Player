@@ -1,8 +1,11 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.domain.StationCapabilities
 import com.codeframe78.twentyfourseven.player.domain.StationId
@@ -22,6 +25,7 @@ import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.ChatState
+import com.codeframe78.twentyfourseven.player.domain.SentChatMessage
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationState
 import com.codeframe78.twentyfourseven.player.domain.UnavailableCommunityNotificationRepository
@@ -81,6 +85,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class MainDestination { Player, Favorites, Chat, Queue, More }
@@ -102,6 +107,8 @@ data class MainUiState(
     val auth: AuthState? = null,
     val accounts: List<StationAccountUiState> = emptyList(),
     val chat: ChatState? = null,
+    /** The unsent chat text for the selected station. */
+    val chatDraft: String = "",
     val requests: SongRequestState? = null,
     val favorites: FavoriteTracksState? = null,
     val listenerActivity: ListenerActivityState? = null,
@@ -140,7 +147,16 @@ class MainViewModel(
     private val extras: StationExtrasRepository = UnavailableStationExtrasRepository,
     private val nowPlayingDetails: NowPlayingDetailsRepository? = null,
     private val elapsedRealtimeMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
+    /** Unsent chat text per station, kept across screens and recreation. */
+    private val chatDrafts = MutableStateFlow(
+        savedState.keys()
+            .filter { it.startsWith(CHAT_DRAFT_KEY_PREFIX) }
+            .associate { StationId(it.removePrefix(CHAT_DRAFT_KEY_PREFIX)) to savedState.get<String>(it).orEmpty() },
+    )
+    private val clearedSends = mutableMapOf<StationId, Int>()
+
     private val observedSessionStations = mutableSetOf<StationId>()
     private val destination = MutableStateFlow(MainDestination.Player)
     private val albumBrowser = MutableStateFlow<AlbumBrowserState?>(null)
@@ -256,6 +272,7 @@ class MainViewModel(
         .flatMapLatest { (station, selectedDestination, safety, authState) ->
             if (selectedDestination == MainDestination.Chat && safety.canViewCommunityContent) {
                 chat.observeChat(station.id).map { state ->
+                    clearSentDraft(station.id, state.lastSent)
                     val filtered = state.copy(
                         messages = state.messages.filterNot { message ->
                             safety.isBlocked(station.id, message.authorDisplayName)
@@ -287,6 +304,10 @@ class MainViewModel(
                 flowOf(ChatState(station.id))
             }
         }
+
+    private val selectedChatWithDraft = combine(selectedChat, chatDrafts) { state, drafts ->
+        SelectedChat(state, drafts[state.stationId].orEmpty())
+    }
 
     private val selectedRequests = stations.observeSelectedStation()
         .flatMapLatest { station -> requests.observeRequests(station.id) }
@@ -344,7 +365,7 @@ class MainViewModel(
     private val stationContent = combine(
         nowPlaying.observeNowPlaying(),
         accountContent,
-        selectedChat,
+        selectedChatWithDraft,
         requestContent,
         listenerActions,
     ) { nowPlayingState, accountState, chatState, requestsState, listenerActionsState ->
@@ -398,7 +419,8 @@ class MainViewModel(
             queue = selectedQueueState.withCommunityVisibility(selected.id, safety.safety),
             auth = selectedAuthState,
             accounts = content.account.auth.accounts,
-            chat = content.chat.takeIf { it.stationId == selected.id },
+            chat = content.chat.state.takeIf { it.stationId == selected.id },
+            chatDraft = content.chat.draft.takeIf { content.chat.state.stationId == selected.id }.orEmpty(),
             requests = resolvedRequests,
             favorites = resolvedFavorites,
             listenerActivity = content.account.listenerActivity.takeIf { it.stationId == selected.id },
@@ -521,7 +543,7 @@ class MainViewModel(
 
     fun refreshChat() = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canViewCommunityContent) return@launch
-        chat.refresh(stations.observeSelectedStation().first().id)
+        chat.refreshFromUser(stations.observeSelectedStation().first().id)
     }
 
     fun refreshFavorites() = viewModelScope.launch {
@@ -534,7 +556,21 @@ class MainViewModel(
 
     fun sendChatMessage(message: String) = viewModelScope.launch {
         if (!communitySafety.observeSafety().first().canContributeCommunityContent) return@launch
-        chat.sendMessage(stations.observeSelectedStation().first().id, message)
+        val stationId = stations.observeSelectedStation().first().id
+        chat.sendMessage(stationId, message)
+        clearSentDraft(stationId, chat.observeCachedChat(stationId).first().lastSent)
+    }
+
+    fun setChatDraft(stationId: StationId, text: String) {
+        val key = CHAT_DRAFT_KEY_PREFIX + stationId.value
+        if (text.isEmpty()) savedState.remove<String>(key) else savedState[key] = text
+        chatDrafts.update { if (text.isEmpty()) it - stationId else it + (stationId to text) }
+    }
+
+    /** Clears the draft the station's chat has shown, once per send, and leaves anything typed since. */
+    private fun clearSentDraft(stationId: StationId, sent: SentChatMessage?) {
+        if (sent == null || clearedSends.put(stationId, sent.sequence) == sent.sequence) return
+        if (chatDrafts.value[stationId]?.trim() == sent.text) setChatDraft(stationId, "")
     }
 
     fun loadChatEmoticons() = viewModelScope.launch {
@@ -606,6 +642,7 @@ class MainViewModel(
     }
 
     fun signOut(stationId: StationId) = viewModelScope.launch {
+        setChatDraft(stationId, "")
         auth.signOut(stationId)
         favorites.clear(stationId)
         listenerActivity.clear(stationId)
@@ -947,7 +984,7 @@ class MainViewModel(
         private val nowPlayingDetails: NowPlayingDetailsRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+        override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
             MainViewModel(
                 stations,
                 playback,
@@ -962,12 +999,14 @@ class MainViewModel(
                 communityNotifications,
                 trackActions,
                 privateMessages,
-                extras,
+                this.extras,
                 nowPlayingDetails,
+                savedState = extras.createSavedStateHandle(),
             ) as T
     }
 
     private companion object {
+        const val CHAT_DRAFT_KEY_PREFIX = "chat_draft_"
         const val ON_AIR_STALE_AFTER_MILLIS = 60_000L
         val ALBUM_ID = Regex("[A-Za-z0-9_.-]{1,64}")
     }
@@ -1015,7 +1054,7 @@ private data class StationContent(
     val nowPlaying: NowPlayingState,
     val queue: QueueState,
     val account: AccountContent,
-    val chat: ChatState,
+    val chat: SelectedChat,
     val requestContent: RequestContent,
     val trackActions: TrackActionsState,
     val privateMessages: PrivateMessagesState,
@@ -1060,6 +1099,8 @@ private data class SafetyContent(
     val report: AbuseReportState,
     val notifications: CommunityNotificationState,
 )
+
+private data class SelectedChat(val state: ChatState, val draft: String)
 
 private data class SelectedChatContext(
     val station: Station,

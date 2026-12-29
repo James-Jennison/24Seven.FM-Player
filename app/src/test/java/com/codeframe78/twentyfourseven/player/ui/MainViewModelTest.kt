@@ -11,6 +11,9 @@ import com.codeframe78.twentyfourseven.player.data.UnavailableListenerActivityRe
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.ChatState
+import com.codeframe78.twentyfourseven.player.domain.SentChatMessage
+import androidx.lifecycle.SavedStateHandle
+import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationState
@@ -559,6 +562,63 @@ class MainViewModelTest {
         viewModel.selectDestination(MainDestination.Player)
         advanceUntilIdle()
         assertEquals(0, chat.activeObservations)
+    }
+
+    @Test
+    fun `chat draft stays across screens until the station shows the message`() = runTest(dispatcher) {
+        val chat = FakeChatRepository()
+        val savedState = SavedStateHandle()
+        fun viewModel() = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            chat,
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+            savedState = savedState,
+        )
+        val viewModel = viewModel()
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+
+        viewModel.setChatDraft(StationId("sst"), "Half typed")
+        viewModel.selectDestination(MainDestination.Player)
+        viewModel.selectStation(StationId("afm"))
+        advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.chatDraft)
+        viewModel.selectStation(StationId("sst"))
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
+
+        // A send the station has not shown leaves the text where it is.
+        viewModel.sendChatMessage("Half typed")
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
+
+        // A recreated screen starts from the saved text.
+        val recreated = viewModel()
+        backgroundScope.launch { recreated.uiState.collect() }
+        advanceUntilIdle()
+        assertEquals("Half typed", recreated.uiState.value.chatDraft)
+
+        chat.emit(
+            ChatState(StationId("sst"), ChatLoadStatus.Ready, lastSent = SentChatMessage(1, "Half typed")),
+        )
+        advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.chatDraft)
+
+        // Each send clears once: the same words typed again stay.
+        viewModel.setChatDraft(StationId("sst"), "Half typed")
+        viewModel.selectDestination(MainDestination.Player)
+        viewModel.selectDestination(MainDestination.Chat)
+        advanceUntilIdle()
+        assertEquals("Half typed", viewModel.uiState.value.chatDraft)
     }
 
     @Test

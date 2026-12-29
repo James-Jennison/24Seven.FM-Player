@@ -223,6 +223,138 @@ class PollingChatRepositoryTest {
         assertEquals(ChatLoadStatus.Ready, states.last())
     }
 
+    @Test
+    fun `each kind of failed send says what happened`() = runTest {
+        val cases = listOf(
+            ChatSendException.NotSignedIn() to
+                "Not sent: the station says you are signed out. Sign in again from More, then send it again.",
+            ChatSendException.NotPosted(java.io.IOException("offline")) to
+                "Not sent: the station's chat page could not be loaded. Check your connection. " +
+                "Your message is still here; try again.",
+            ChatSendException.NotConfirmed() to
+                "The station did not confirm this message. Check the chat before you send it again.",
+        )
+        cases.forEach { (failure, wording) ->
+            val repository = repository(FakeRemote(sendFailure = failure)) { testScheduler.currentTime }
+
+            repository.sendMessage(stationId, "Hello")
+
+            val state = repository.observeCachedChat(stationId).first()
+            assertEquals(wording, state.sendErrorMessage)
+            assertFalse(state.isSending)
+            assertEquals(null, state.lastSent)
+        }
+    }
+
+    @Test
+    fun `an unconfirmed send cannot be repeated until the chat is read again`() = runTest {
+        val remote = FakeRemote(sendFailure = ChatSendException.NotConfirmed())
+        val repository = repository(remote) { testScheduler.currentTime }
+        repository.refresh(stationId)
+
+        repository.sendMessage(stationId, "Hello")
+        repository.sendMessage(stationId, "Hello")
+        assertEquals(1, remote.sendCalls)
+        assertTrue(repository.observeCachedChat(stationId).first().isAwaitingSendCheck)
+
+        // The unconfirmed send lifts the read limit, so the user can look at once.
+        repository.refreshFromUser(stationId)
+        assertEquals(2, remote.fetchCalls)
+        val state = repository.observeCachedChat(stationId).first()
+        assertFalse(state.isAwaitingSendCheck)
+        assertTrue(state.sendErrorMessage != null)
+    }
+
+    @Test
+    fun `a later read that shows an unconfirmed message completes the send`() = runTest {
+        val remote = FakeRemote(
+            sendFailure = ChatSendException.NotConfirmed(isShownIn = { rows -> rows.any { it.messageText == "Hello" } }),
+        )
+        val repository = repository(remote) { testScheduler.currentTime }
+        repository.sendMessage(stationId, " Hello ")
+
+        remote.messages = listOf(ChatMessage("Listener", "Hello"))
+        repository.refresh(stationId)
+
+        val state = repository.observeCachedChat(stationId).first()
+        assertEquals(null, state.sendErrorMessage)
+        assertEquals("Hello", state.lastSent?.text)
+        assertEquals(1, state.lastSent?.sequence)
+    }
+
+    @Test
+    fun `each shown message has its own sequence number`() = runTest {
+        val repository = repository(FakeRemote()) { testScheduler.currentTime }
+
+        repository.sendMessage(stationId, "Hello")
+        repository.sendMessage(stationId, "Hello")
+
+        assertEquals(2, repository.observeCachedChat(stationId).first().lastSent?.sequence)
+    }
+
+    @Test
+    fun `a failed refresh keeps the messages and says they are old`() = runTest {
+        val remote = FakeRemote().apply { messages = listOf(ChatMessage("Listener", "Earlier")) }
+        val repository = PollingChatRepository(
+            remote = remote,
+            elapsedRealtimeMillis = { testScheduler.currentTime },
+            wallClockMillis = { 1_000 + testScheduler.currentTime },
+        )
+        repository.refresh(stationId)
+
+        remote.fetchFails = true
+        advanceTimeBy(30_000)
+        repository.refresh(stationId)
+        var state = repository.observeCachedChat(stationId).first()
+        assertEquals(ChatLoadStatus.Ready, state.status)
+        assertEquals("Earlier", state.messages.single().messageText)
+        assertEquals("Chat could not be refreshed. Showing earlier messages.", state.errorMessage)
+        assertEquals(1_000L, state.lastUpdatedAtEpochMillis)
+
+        remote.fetchFails = false
+        advanceTimeBy(5_000)
+        repository.refresh(stationId)
+        state = repository.observeCachedChat(stationId).first()
+        assertEquals(null, state.errorMessage)
+    }
+
+    @Test
+    fun `a failed read can be tried again after five seconds and says so before that`() = runTest {
+        val remote = FakeRemote().apply { fetchFails = true }
+        val repository = repository(remote) { testScheduler.currentTime }
+        repository.refresh(stationId)
+
+        advanceTimeBy(1_000)
+        repository.refreshFromUser(stationId)
+        assertEquals(1, remote.fetchCalls)
+        assertEquals(
+            "Chat was just tried. You can refresh again in 4 s.",
+            repository.observeCachedChat(stationId).first().refreshNotice,
+        )
+
+        advanceTimeBy(4_000)
+        remote.fetchFails = false
+        repository.refreshFromUser(stationId)
+        assertEquals(2, remote.fetchCalls)
+        val state = repository.observeCachedChat(stationId).first()
+        assertEquals(ChatLoadStatus.Ready, state.status)
+        assertEquals(null, state.refreshNotice)
+    }
+
+    @Test
+    fun `a refresh inside the read limit says so only when the user asked`() = runTest {
+        val repository = repository(FakeRemote()) { testScheduler.currentTime }
+        repository.refresh(stationId)
+
+        repository.refresh(stationId)
+        assertEquals(null, repository.observeCachedChat(stationId).first().refreshNotice)
+        repository.refreshFromUser(stationId)
+        assertEquals(
+            "Chat was just updated. You can refresh again in 30 s.",
+            repository.observeCachedChat(stationId).first().refreshNotice,
+        )
+    }
+
     private fun repository(remote: ChatRemoteDataSource, now: () -> Long) = PollingChatRepository(
         remote = remote,
         elapsedRealtimeMillis = now,
@@ -231,7 +363,10 @@ class PollingChatRepositoryTest {
     private class FakeRemote(
         private val fetchGate: CompletableDeferred<Unit>? = null,
         var catalogFails: Boolean = false,
+        private val sendFailure: Exception? = null,
     ) : ChatRemoteDataSource {
+        var fetchFails = false
+        var messages: List<ChatMessage> = emptyList()
         var fetchCalls = 0
         var sendCalls = 0
         var catalogCalls = 0
@@ -246,12 +381,14 @@ class PollingChatRepositoryTest {
         override suspend fun fetch(stationId: StationId): List<ChatMessage> {
             fetchCalls++
             fetchGate?.await()
-            return emptyList()
+            if (fetchFails) throw java.io.IOException("offline")
+            return messages
         }
 
         override suspend fun send(stationId: StationId, message: String): List<ChatMessage> {
             sendCalls++
             sentMessages += message
+            sendFailure?.let { throw it }
             return listOf(ChatMessage("Listener", message))
         }
     }

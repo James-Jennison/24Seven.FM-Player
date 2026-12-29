@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.ChatEmoticonCatalog
 import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -28,7 +29,11 @@ internal sealed class ChatSendException(message: String, cause: Throwable? = nul
     class NotPosted(cause: Throwable) : ChatSendException("Station chat form was unavailable", cause)
 
     /** The post was made, or may have been, but the station's chat did not show it. Sending again could repeat it. */
-    class NotConfirmed(cause: Throwable? = null) : ChatSendException("Station did not confirm the message", cause)
+    class NotConfirmed(
+        cause: Throwable? = null,
+        /** Whether a later read of the chat shows the message after all. */
+        val isShownIn: (List<ChatMessage>) -> Boolean = { false },
+    ) : ChatSendException("Station did not confirm the message", cause)
 }
 
 internal class StationChatRemoteDataSource(
@@ -41,11 +46,7 @@ internal class StationChatRemoteDataSource(
 ) : ChatRemoteDataSource {
     override suspend fun fetch(stationId: StationId): List<ChatMessage> = withContext(Dispatchers.IO) {
         val origin = origin(stationId)
-        val viewUri = URI(origin).resolve(VIEW_PATH)
-        responseParser.parse(
-            request(stationId, viewUri, cookieManager = null),
-            viewUri.toString(),
-        )
+        readChat(stationId, URI(origin).resolve(VIEW_PATH))
     }
 
     override suspend fun send(stationId: StationId, message: String): List<ChatMessage> =
@@ -60,9 +61,25 @@ internal class StationChatRemoteDataSource(
                     origin,
                 )
             } catch (error: ChatSendException) {
+                // The station's signed-out chat form is proof that the saved session is no longer accepted.
+                if (error is ChatSendException.NotSignedIn) sessions.expire(stationId)
                 throw error
             } catch (error: IOException) {
                 throw ChatSendException.NotPosted(error)
+            }
+            val viewUri = URI(origin).resolve(VIEW_PATH)
+            // Rows already in the chat cannot confirm this send: the same short line is often said twice.
+            val before = try {
+                readChat(stationId, viewUri).mapTo(HashSet()) { it.rowIdentity() }
+            } catch (error: IOException) {
+                throw ChatSendException.NotPosted(error)
+            }
+            val shown: (List<ChatMessage>) -> Boolean = { rows ->
+                rows.any {
+                    it.rowIdentity() !in before &&
+                        it.authorDisplayName.equals(credentials.username, ignoreCase = true) &&
+                        it.confirmsSubmission(message)
+                }
             }
             val query = listOf(
                 "comment" to message,
@@ -77,22 +94,22 @@ internal class StationChatRemoteDataSource(
                     URI(origin).resolve("${ChatPostFormParser.POST_PATH}?$query"),
                     manager,
                 )
-                responseParser.parse(
-                    request(stationId, URI(origin).resolve(VIEW_PATH), cookieManager = null),
-                    URI(origin).resolve(VIEW_PATH).toString(),
-                )
-            } catch (error: IOException) {
-                throw ChatSendException.NotConfirmed(error)
+                readChat(stationId, viewUri)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                throw ChatSendException.NotConfirmed(error, shown)
             }
-            if (messages.none {
-                    it.authorDisplayName.equals(credentials.username, ignoreCase = true) &&
-                        it.confirmsSubmission(message)
-                }
-            ) {
-                throw ChatSendException.NotConfirmed()
-            }
+            if (!shown(messages)) throw ChatSendException.NotConfirmed(isShownIn = shown)
             messages
         }
+
+    private fun readChat(stationId: StationId, viewUri: URI): List<ChatMessage> = responseParser.parse(
+        request(stationId, viewUri, cookieManager = null),
+        viewUri.toString(),
+    )
+
+    private fun ChatMessage.rowIdentity() = Triple(authorDisplayName, postedAtLabel, messageText)
 
     override suspend fun fetchEmoticons(stationId: StationId): ChatEmoticonCatalog = withContext(Dispatchers.IO) {
         val uri = URI(origin(stationId)).resolve(EMOTICON_CATALOG_PATH)

@@ -68,7 +68,17 @@ data class ChatState(
     val emoticons: ChatEmoticonCatalog? = null,
     val isLoadingEmoticons: Boolean = false,
     val emoticonsErrorMessage: String? = null,
+    /** When [messages] were last read from the station, in wall-clock time. */
+    val lastUpdatedAtEpochMillis: Long? = null,
+    /** Why a refresh the user asked for did not read the station again. */
+    val refreshNotice: String? = null,
+    /** The last send may or may not have been posted; sending waits until the chat has been read again. */
+    val isAwaitingSendCheck: Boolean = false,
+    /** The latest message the station's chat showed, so the composer can clear it and show it. */
+    val lastSent: SentChatMessage? = null,
 )
+
+data class SentChatMessage(val sequence: Int, val text: String)
 
 interface ChatRepository {
     fun observeChat(stationId: StationId): Flow<ChatState>
@@ -77,6 +87,9 @@ interface ChatRepository {
     fun observeCachedChat(stationId: StationId): Flow<ChatState>
 
     suspend fun refresh(stationId: StationId)
+
+    /** A refresh the user asked for, which says so when the station was read too recently to read again. */
+    suspend fun refreshFromUser(stationId: StationId) = refresh(stationId)
 
     suspend fun sendMessage(stationId: StationId, message: String)
 

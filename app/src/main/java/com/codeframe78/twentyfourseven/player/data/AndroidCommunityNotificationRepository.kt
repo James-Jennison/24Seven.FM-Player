@@ -99,10 +99,23 @@ class AndroidCommunityNotificationRepository internal constructor(
 
     internal companion object {
         const val EXTRA_CHAT_STATION_ID = "community_chat_station_id"
+        const val CHAT_MENTION_CHANNEL_ID = "community_chat_mentions"
         private const val PREFERENCES_NAME = "community_notifications"
         private const val KEY_CHAT_MENTION_STATIONS = "chat_mention_stations"
         private const val KEY_FOREGROUND_MONITOR_STATION = "foreground_monitor_station"
     }
+}
+
+/** Whether Android would drop a Chat mention notification: all of the app's, or this channel's, are off. */
+internal fun chatMentionNotificationsBlocked(appNotificationsEnabled: Boolean, channelImportance: Int?): Boolean =
+    !appNotificationsEnabled || channelImportance == NotificationManager.IMPORTANCE_NONE
+
+internal fun Context.areChatMentionNotificationsBlocked(): Boolean {
+    val manager = getSystemService(NotificationManager::class.java)
+    return chatMentionNotificationsBlocked(
+        manager.areNotificationsEnabled(),
+        manager.getNotificationChannel(AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID)?.importance,
+    )
 }
 
 internal interface ForegroundChatMonitorController {
@@ -148,7 +161,7 @@ private class AndroidChatMentionNotifier(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = Notification.Builder(context, CHANNEL_ID)
+        val notification = Notification.Builder(context, AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID)
             .setSmallIcon(R.drawable.app_icon_monochrome)
             .setContentTitle("${event.stationName} Chat mention")
             .setContentText("${event.authorDisplayName} mentioned you in Chat.")
@@ -163,7 +176,7 @@ private class AndroidChatMentionNotifier(
     private fun ensureChannel() {
         manager.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_ID,
+                AndroidCommunityNotificationRepository.CHAT_MENTION_CHANNEL_ID,
                 "Chat mentions",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
@@ -171,9 +184,5 @@ private class AndroidChatMentionNotifier(
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
-    }
-
-    private companion object {
-        const val CHANNEL_ID = "community_chat_mentions"
     }
 }

@@ -2,10 +2,12 @@ package com.codeframe78.twentyfourseven.player.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.codeframe78.twentyfourseven.player.domain.ChatMessagePart
 import com.codeframe78.twentyfourseven.player.domain.ChatRole
+import java.io.IOException
 
 class ChatResponseParserTest {
     private val parser = ChatResponseParser()
@@ -206,6 +208,17 @@ class ChatResponseParserTest {
 
         assertEquals("hi there friend", shown)
         assertEquals(shown, submitted.toSubmittedChatVisibleText())
+    }
+
+    @Test
+    fun `a page that is not the chat page is a failed read, not an empty chat`() {
+        val url = "https://streamingsoundtracks.com/modules/ClearChat/block-files/view.php"
+
+        assertThrows(IOException::class.java) {
+            parser.parse("<html><head><title>Site maintenance</title></head><body>Back soon</body></html>", url)
+        }
+        assertTrue(parser.parse("<html><head><title>ClearChat View</title></head><body></body></html>", url).isEmpty())
+        assertTrue(parser.parse("<body class=\"station-sst view\"></body>", url).isEmpty())
     }
 
     @Test

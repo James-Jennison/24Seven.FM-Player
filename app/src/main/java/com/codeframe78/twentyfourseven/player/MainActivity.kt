@@ -23,6 +23,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
+import com.codeframe78.twentyfourseven.player.ui.requestingNotificationPermission
+import com.codeframe78.twentyfourseven.player.data.areChatMentionNotificationsBlocked
+import android.provider.Settings
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -218,6 +221,11 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            // Re-read on every return: the permission dialog and the system settings both pause the activity.
+            var chatNotificationsBlocked by remember { mutableStateOf(false) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                chatNotificationsBlocked = areChatMentionNotificationsBlocked()
+            }
             TwentyFourSevenTheme {
                 var showExitConfirmation by remember { mutableStateOf(false) }
                 val exitGate = remember { DoubleBackExitGate() }
@@ -345,7 +353,10 @@ class MainActivity : AppCompatActivity() {
                             onDismissReport = viewModel::dismissAbuseReport,
                             onSetChatMentionsEnabled = viewModel::setChatMentionNotificationsEnabled,
                             onSetForegroundChatMentionMonitorEnabled = viewModel::setForegroundChatMentionMonitorEnabled,
-                        ),
+                            areChatNotificationsBlocked = chatNotificationsBlocked,
+                            onOpenNotificationSettings = ::openNotificationSettings,
+                        ).requestingNotificationPermission(::requestNotificationPermissionIfMissing),
+                        onChatDraftChange = viewModel::setChatDraft,
                         onRefreshAuth = viewModel::refreshAuth,
                         onSignIn = viewModel::signIn,
                         onSignOut = viewModel::signOut,
@@ -445,6 +456,16 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         requestedChatStationId.value = intent.chatStationId()
         intent.shortcutStation()?.let(::openShortcutStation)
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Open Android settings to allow notifications.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showAudioOutputSwitcher(refreshAudioOutput: () -> Unit) {
