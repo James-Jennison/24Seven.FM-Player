@@ -2829,11 +2829,17 @@ private fun AccountCard(
                         modifier = Modifier.testTag("account_sign_out_${station.id.value}"),
                     ) { Text("Sign out") }
                 }
-                AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> {
+                AuthStatus.Restoring, AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(28.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(if (auth.status == AuthStatus.SigningIn) "Signing in…" else "Loading sign-in…")
+                        Text(
+                            when (auth.status) {
+                                AuthStatus.Restoring -> "Checking sign-in…"
+                                AuthStatus.SigningIn -> "Signing in…"
+                                else -> "Loading sign-in…"
+                            },
+                        )
                     }
                 }
                 AuthStatus.Unavailable -> {
@@ -2991,6 +2997,7 @@ private fun AccountStationIdentity(
 private fun AccountStatusBadge(stationName: String, stationId: StationId, status: AuthStatus) {
     val (label, color) = when (status) {
         AuthStatus.SignedIn -> "Signed in" to MaterialTheme.colorScheme.primary
+        AuthStatus.Restoring -> "Checking" to MaterialTheme.colorScheme.secondary
         AuthStatus.LoadingChallenge -> "Loading" to MaterialTheme.colorScheme.secondary
         AuthStatus.SigningIn -> "Signing in" to MaterialTheme.colorScheme.secondary
         AuthStatus.Expired -> "Expired" to MaterialTheme.colorScheme.error

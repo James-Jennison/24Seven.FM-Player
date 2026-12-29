@@ -14,6 +14,27 @@ internal class StationHttpException(val status: Int) : IOException("Station retu
 
 internal data class StationPageResponse(val body: String, val uri: URI)
 
+internal const val STATION_HTTP_FORBIDDEN = 403
+
+/** The stations' home pages were 133,410 to 194,596 characters on December 29, 2026. */
+internal const val STATION_HOME_PAGE_LIMIT = 2_000_000
+
+/**
+ * A members-only page can answer 403 to a visitor, so a 403 alone does not say whether the saved sign-in ended.
+ * The home page does: this ends the session and returns true only when it shows a signed-out visitor. A home page
+ * that cannot be read keeps the session.
+ */
+internal fun StationPages.endSessionIfSignedOut(stationId: StationId, evidence: AuthLoginResultParser): Boolean {
+    val home = try {
+        get(stationId, "/", STATION_HOME_PAGE_LIMIT)
+    } catch (_: IOException) {
+        return false
+    }
+    if (!evidence.showsSignedOutVisitor(home.body, origin(stationId))) return false
+    expireSession(stationId)
+    return true
+}
+
 /** Reads and submits pages on one station's own site with that station's protected session. */
 internal interface StationPages {
     fun origin(stationId: StationId): String

@@ -215,6 +215,8 @@ internal class NetworkPrivateMessagesRepository(
             } catch (_: PrivateMessagesSignInRequiredException) {
                 // The station turned the request away as a visitor, so nothing was delivered.
                 PrivateMessageComposeStatus.Failed
+            } catch (_: PrivateMessagesRefusedException) {
+                PrivateMessageComposeStatus.Failed
             } catch (_: Exception) {
                 // The request may have reached the station, so the outcome is unknown rather than failed.
                 PrivateMessageComposeStatus.Unconfirmed

@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.PrivateMessageFolder
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,14 +52,49 @@ class StationPrivateMessagesRemoteDataSourceTest {
     }
 
     @Test
-    fun `a visitor answer to the members-only module asks for sign-in`() = runTest {
-        val pages = FakeStationPages { _, _, _ -> throw StationHttpException(403) }
+    fun `a 403 with a visitor home page ends the session and asks for sign-in`() = runTest {
+        val pages = refusingPages(home = VISITOR_HOME)
 
         val failure = runCatching {
             StationPrivateMessagesRemoteDataSource(pages).loadFolder(station, PrivateMessageFolder.Inbox, 1)
         }.exceptionOrNull()
 
         assertTrue(failure is PrivateMessagesSignInRequiredException)
+        assertTrue(pages.expired)
+    }
+
+    @Test
+    fun `a 403 with a signed-in home page is a load error and keeps the session`() = runTest {
+        val pages = refusingPages(home = MEMBER_HOME)
+
+        val failure = runCatching {
+            StationPrivateMessagesRemoteDataSource(pages).loadFolder(station, PrivateMessageFolder.Inbox, 1)
+        }.exceptionOrNull()
+
+        assertTrue(failure is StationHttpException)
+        assertFalse(pages.expired)
+    }
+
+    @Test
+    fun `a refused send ends the session only for a visitor`() = runTest {
+        val visitor = refusingPages(home = VISITOR_HOME)
+        val member = refusingPages(home = MEMBER_HOME)
+
+        val signedOut = runCatching {
+            StationPrivateMessagesRemoteDataSource(visitor).send(station, form, "Hello", "A short note")
+        }.exceptionOrNull()
+        val refused = runCatching {
+            StationPrivateMessagesRemoteDataSource(member).send(station, form, "Hello", "A short note")
+        }.exceptionOrNull()
+
+        assertTrue(signedOut is PrivateMessagesSignInRequiredException)
+        assertTrue(visitor.expired)
+        assertTrue(refused is PrivateMessagesRefusedException)
+        assertFalse(member.expired)
+    }
+
+    private fun refusingPages(home: String) = FakeStationPages { _, path, _ ->
+        if (path == "/") home else throw StationHttpException(403)
     }
 
     @Test
@@ -89,5 +125,10 @@ class StationPrivateMessagesRemoteDataSourceTest {
 
         assertEquals("Listener", found?.recipient)
         assertEquals("GET /modules.php?name=Private_Messages&file=index&mode=post&u=4821", pages.requests.last())
+    }
+
+    private companion object {
+        const val VISITOR_HOME = "<a href='/modules.php?name=Your_Account&op=new_user'>Register</a>"
+        const val MEMBER_HOME = "<a href='/modules.php?name=Your_Account&op=logout'>Logout</a>"
     }
 }

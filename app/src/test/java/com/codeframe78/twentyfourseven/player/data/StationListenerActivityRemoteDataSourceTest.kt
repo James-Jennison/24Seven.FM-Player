@@ -78,8 +78,38 @@ class StationListenerActivityRemoteDataSourceTest {
         assertNull(station.store.loadDisplayName(stationId))
     }
 
+    @Test
+    fun `a 403 with a visitor home page ends the session`() = runTest {
+        val station = FakeStation(
+            history = "",
+            historyStatus = HttpURLConnection.HTTP_FORBIDDEN,
+            home = "<a href='/modules.php?name=Your_Account&op=new_user'>Register</a>",
+        )
+
+        val failure = runCatching { station.remote.load(stationId) }.exceptionOrNull()
+
+        assertTrue(failure is ListenerActivityAuthenticationRequiredException)
+        assertNull(station.store.loadDisplayName(stationId))
+    }
+
+    @Test
+    fun `a 403 with a signed-in home page keeps the session`() = runTest {
+        val station = FakeStation(
+            history = "",
+            historyStatus = HttpURLConnection.HTTP_FORBIDDEN,
+            home = "<a href='/modules.php?name=Your_Account&op=logout'>Logout</a>",
+        )
+
+        val failure = runCatching { station.remote.load(stationId) }.exceptionOrNull()
+
+        assertTrue(failure is StationHttpException)
+        assertEquals("Listener", station.store.loadDisplayName(stationId))
+    }
+
     private class FakeStation(
         private val history: String,
+        private val historyStatus: Int = HttpURLConnection.HTTP_OK,
+        private val home: String = "",
         private val requests: String = "",
         private val requestsStatus: Int = HttpURLConnection.HTTP_OK,
         private val timer: String = "",
@@ -101,7 +131,8 @@ class StationListenerActivityRemoteDataSourceTest {
             val target = uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
             synchronized(requested) { requested += target }
             when {
-                target == HISTORY -> FakeConnection(uri.toURL(), history)
+                target == HISTORY -> FakeConnection(uri.toURL(), history, historyStatus)
+                target == "" || target == "/" -> FakeConnection(uri.toURL(), home)
                 target == REQUESTS -> FakeConnection(uri.toURL(), requests, requestsStatus)
                 target == TIMER -> FakeConnection(uri.toURL(), timer)
                 else -> FakeConnection(uri.toURL(), "", HttpURLConnection.HTTP_NOT_FOUND)

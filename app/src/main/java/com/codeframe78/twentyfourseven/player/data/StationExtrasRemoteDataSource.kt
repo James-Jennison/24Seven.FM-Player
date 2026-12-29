@@ -54,6 +54,7 @@ internal class StationExtrasRemoteDataSource(
     private val favoritesParser: FavoriteTracksPageParser = FavoriteTracksPageParser(),
     private val catalogParser: StationCatalogParser = StationCatalogParser(),
     private val communityParser: StationCommunityParser = StationCommunityParser(),
+    private val sessionEvidence: AuthLoginResultParser = AuthLoginResultParser(),
 ) : ExtrasRemoteDataSource {
     override suspend fun profile(stationId: StationId, username: String): MemberProfile? =
         withContext(Dispatchers.IO) {
@@ -137,7 +138,7 @@ internal class StationExtrasRemoteDataSource(
     override suspend fun profileEditForm(stationId: StationId): ProfileEditForm = withContext(Dispatchers.IO) {
         if (!pages.hasSession(stationId)) throw FavoritesAuthenticationRequiredException()
         val origin = pages.origin(stationId)
-        val page = pages.get(stationId, PROFILE_EDIT_PATH, PROFILE_EDIT_LIMIT)
+        val page = membersOnly(stationId) { pages.get(stationId, PROFILE_EDIT_PATH, PROFILE_EDIT_LIMIT) }
         catalogParser.parseProfileEditForm(page.body, origin) ?: throw signedOutOrUnavailable(page.body, origin, stationId)
     }
 
@@ -149,9 +150,20 @@ internal class StationExtrasRemoteDataSource(
             if (action.path != "/modules.php" || queryValue(action.rawQuery, "name") != "Your_Account") {
                 throw IOException("Profile form posts elsewhere")
             }
-            pages.postForm(stationId, form.actionPath, catalogParser.profileFormFields(form, edited), PROFILE_EDIT_LIMIT)
+            val fields = catalogParser.profileFormFields(form, edited)
+            membersOnly(stationId) { pages.postForm(stationId, form.actionPath, fields, PROFILE_EDIT_LIMIT) }
             profileEditForm(stationId)
         }
+
+    /** Reports a 403 from a members-only page as an ended session only when the home page confirms it. */
+    private fun <T> membersOnly(stationId: StationId, request: () -> T): T = try {
+        request()
+    } catch (failure: StationHttpException) {
+        if (failure.status == STATION_HTTP_FORBIDDEN && pages.endSessionIfSignedOut(stationId, sessionEvidence)) {
+            throw FavoritesAuthenticationRequiredException()
+        }
+        throw failure
+    }
 
     private fun signedOutOrUnavailable(html: String, origin: String, stationId: StationId): IOException =
         if (favoritesParser.showsSignedOutVisitor(html, origin)) {

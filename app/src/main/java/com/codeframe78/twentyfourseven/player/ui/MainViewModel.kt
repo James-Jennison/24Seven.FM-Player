@@ -473,8 +473,9 @@ class MainViewModel(
         viewModelScope.launch {
             stations.observeStations().collect { all ->
                 all.forEach { station ->
-                    auth.restoreSession(station.id)
                     if (observedSessionStations.add(station.id)) {
+                        // Each station is checked on its own, so one slow station does not delay the others.
+                        launch { auth.restoreSession(station.id) }
                         launch {
                             auth.observeAuth(station.id)
                                 .map { state -> state.status }
@@ -633,10 +634,13 @@ class MainViewModel(
 
     fun signIn(stationId: StationId, username: String, password: String, securityCode: String) = viewModelScope.launch {
         auth.signIn(stationId, username, password, securityCode)
-        if (
-            stations.observeStations().first().firstOrNull { it.id == stationId }?.capabilities?.supportsListenerActivity == true &&
-            auth.observeAuth(stationId).first().status == AuthStatus.SignedIn
-        ) {
+        if (auth.observeAuth(stationId).first().status != AuthStatus.SignedIn) return@launch
+        // A "sign in to see your favorites" answer from before this sign-in no longer applies.
+        favorites.clear(stationId)
+        if (destination.value == MainDestination.Favorites && stations.observeSelectedStation().first().id == stationId) {
+            favorites.refresh(stationId)
+        }
+        if (stations.observeStations().first().firstOrNull { it.id == stationId }?.capabilities?.supportsListenerActivity == true) {
             listenerActivity.refresh(stationId)
         }
     }

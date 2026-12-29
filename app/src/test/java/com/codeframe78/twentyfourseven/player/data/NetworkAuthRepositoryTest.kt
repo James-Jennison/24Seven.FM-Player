@@ -2,7 +2,10 @@ package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -192,12 +195,97 @@ class NetworkAuthRepositoryTest {
         assertEquals(AuthStatus.SignedIn, repository.observeAuth(adagio).first().status)
     }
 
+    @Test
+    fun `a saved session being checked is not shown as signed out`() = runTest {
+        val restore = CompletableDeferred<RestoredAuthSession>()
+        val repository = NetworkAuthRepository(FakeAuthRemoteDataSource(challenge, pendingRestore = restore))
+
+        val restoring = launch { repository.restoreSession(stationId) }
+        runCurrent()
+        assertEquals(AuthStatus.Restoring, repository.observeAuth(stationId).first().status)
+
+        restore.complete(RestoredAuthSession.SignedIn("Listener"))
+        restoring.join()
+        assertEquals(AuthStatus.SignedIn, repository.observeAuth(stationId).first().status)
+    }
+
+    @Test
+    fun `a sign-in tap during a restore keeps the restored session`() = runTest {
+        val restore = CompletableDeferred<RestoredAuthSession>()
+        val remote = FakeAuthRemoteDataSource(challenge, pendingRestore = restore)
+        val repository = NetworkAuthRepository(remote)
+        val restoring = launch { repository.restoreSession(stationId) }
+        runCurrent()
+
+        val tap = launch { repository.refreshChallenge(stationId) }
+        runCurrent()
+        restore.complete(RestoredAuthSession.SignedIn("Listener"))
+        restoring.join()
+        tap.join()
+
+        assertEquals(AuthStatus.SignedIn, repository.observeAuth(stationId).first().status)
+        assertEquals(0, remote.challengeCalls)
+    }
+
+    @Test
+    fun `an expired session can still load the sign-in form`() = runTest {
+        val remote = FakeAuthRemoteDataSource(
+            challenge,
+            restoredSessions = mapOf(stationId to RestoredAuthSession.SignedIn("Listener")),
+        )
+        val repository = NetworkAuthRepository(remote)
+        repository.restoreSession(stationId)
+        remote.emitValidity(stationId, ProtectedSessionValidity.Expired)
+
+        repository.refreshChallenge(stationId)
+
+        assertEquals(AuthStatus.SignedOut, repository.observeAuth(stationId).first().status)
+        assertEquals(1, remote.challengeCalls)
+    }
+
+    @Test
+    fun `a second tap after a successful sign-in leaves it signed in`() = runTest {
+        val remote = FakeAuthRemoteDataSource(challenge)
+        val repository = NetworkAuthRepository(remote)
+        repository.refreshChallenge(stationId)
+        repository.signIn(stationId, "Listener", "secret", "654321")
+
+        repository.signIn(stationId, "Listener", "", "")
+
+        assertEquals(AuthStatus.SignedIn, repository.observeAuth(stationId).first().status)
+        assertEquals(1, remote.challengeCalls)
+    }
+
+    @Test
+    fun `a second tap while signing in does not replace the result of the first`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeAuthRemoteDataSource(challenge, failSignIn = true, signInGate = gate)
+        val repository = NetworkAuthRepository(remote)
+        repository.refreshChallenge(stationId)
+        val first = launch { repository.signIn(stationId, "Listener", "secret", "654321") }
+        runCurrent()
+
+        val second = launch { repository.signIn(stationId, "Listener", "", "") }
+        runCurrent()
+        gate.complete(Unit)
+        first.join()
+        second.join()
+
+        assertEquals(
+            "Sign in failed. Check your details and the new anti-spam check.",
+            repository.observeAuth(stationId).first().errorMessage,
+        )
+        assertEquals(2, remote.challengeCalls)
+    }
+
     private class FakeAuthRemoteDataSource(
         private val challenge: LoginChallenge,
         private val failSignIn: Boolean = false,
         private val restoredSessions: Map<StationId, RestoredAuthSession> = emptyMap(),
         private val signInPage: String =
             "<p>Welcome, Listener.</p><a href='/modules.php?name=Your_Account&op=logout'>Logout</a>",
+        private val pendingRestore: CompletableDeferred<RestoredAuthSession>? = null,
+        private val signInGate: CompletableDeferred<Unit>? = null,
     ) : AuthRemoteDataSource {
         val calls = mutableListOf<String>()
         var challengeCalls = 0
@@ -224,6 +312,7 @@ class NetworkAuthRepositoryTest {
         ): AuthenticatedPage {
             calls += "signIn"
             submittedInputs = listOf(username, password, securityCode)
+            signInGate?.await()
             if (failSignIn) throw IOException("sanitized")
             return AuthenticatedPage(signInPage, "https://streamingsoundtracks.com/")
         }
@@ -237,7 +326,7 @@ class NetworkAuthRepositoryTest {
         }
 
         override suspend fun restoredSession(stationId: StationId): RestoredAuthSession =
-            restoredSessions[stationId] ?: RestoredAuthSession.None
+            pendingRestore?.await() ?: restoredSessions[stationId] ?: RestoredAuthSession.None
 
         override fun persistSession(stationId: StationId, displayName: String) {
             persistCalls++

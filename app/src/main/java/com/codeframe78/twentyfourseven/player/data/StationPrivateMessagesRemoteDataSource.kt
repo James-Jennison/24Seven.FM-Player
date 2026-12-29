@@ -13,6 +13,9 @@ import java.nio.charset.StandardCharsets
 
 internal class PrivateMessagesSignInRequiredException : IOException("Station sign-in is required")
 
+/** The station refused a send with 403 while still showing the member as signed in. Nothing was delivered. */
+internal class PrivateMessagesRefusedException : IOException("Station refused the private message")
+
 internal enum class PrivateMessageSendOutcome { Sent, Unconfirmed }
 
 internal interface PrivateMessagesRemoteDataSource {
@@ -96,8 +99,9 @@ internal class StationPrivateMessagesRemoteDataSource(
                 PAGE_LIMIT,
             )
         } catch (failure: StationHttpException) {
-            if (failure.status == HTTP_FORBIDDEN) throw PrivateMessagesSignInRequiredException()
-            throw failure
+            if (failure.status != STATION_HTTP_FORBIDDEN) throw failure
+            if (pages.endSessionIfSignedOut(stationId, sessionEvidence)) throw PrivateMessagesSignInRequiredException()
+            throw PrivateMessagesRefusedException()
         }
         if (sessionEvidence.showsSignedOutVisitor(response.body, origin)) {
             pages.expireSession(stationId)
@@ -119,7 +123,12 @@ internal class StationPrivateMessagesRemoteDataSource(
             pages.get(stationId, path, PAGE_LIMIT)
         } catch (failure: StationHttpException) {
             // The station answers a visitor with 403 for this members-only module.
-            if (failure.status == HTTP_FORBIDDEN) throw PrivateMessagesSignInRequiredException()
+            if (
+                failure.status == STATION_HTTP_FORBIDDEN &&
+                pages.endSessionIfSignedOut(stationId, sessionEvidence)
+            ) {
+                throw PrivateMessagesSignInRequiredException()
+            }
             throw failure
         }
         if (sessionEvidence.showsSignedOutVisitor(response.body, pages.origin(stationId))) {
@@ -140,7 +149,6 @@ internal class StationPrivateMessagesRemoteDataSource(
         const val MAX_PAGE = 10_000
         const val MAX_RECIPIENT_CHARACTERS = 60
         const val CONFIRMATION_ROWS = 3
-        const val HTTP_FORBIDDEN = 403
         val MESSAGE_ID = Regex("\\d{1,12}")
     }
 }

@@ -55,6 +55,7 @@ import com.codeframe78.twentyfourseven.player.domain.RequestSearchTarget
 import com.codeframe78.twentyfourseven.player.domain.RequestSuggestionMode
 import com.codeframe78.twentyfourseven.player.domain.SongRequestRepository
 import com.codeframe78.twentyfourseven.player.domain.SongRequestState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -957,6 +958,59 @@ class MainViewModelTest {
         ),
     )
 
+    @Test
+    fun `a successful sign-in clears the earlier favorites sign-in error`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        val favorites = FakeFavoriteTracksRepository(
+            FavoriteTracksState(stationId, FavoriteTracksLoadStatus.Error),
+        )
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            FakeAuthRepository(),
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.signIn(stationId, "Listener", "secret", "1234")
+        advanceUntilIdle()
+
+        assertEquals(listOf(stationId), favorites.clearedStations)
+        assertEquals(FavoriteTracksLoadStatus.Idle, favorites.observeFavorites(stationId).first().status)
+    }
+
+    @Test
+    fun `a slow station does not delay restoring the others`() = runTest(dispatcher) {
+        val slow = CompletableDeferred<Unit>()
+        val auth = FakeAuthRepository()
+        val stations = BootstrapStationRepository()
+        auth.pendingRestores[stations.observeStations().first().first().id] = slow
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        assertEquals(stations.observeStations().first().map { it.id }, auth.restoredStations)
+        slow.complete(Unit)
+    }
+
     private class FakeNowPlayingRepository : NowPlayingRepository {
         val state = MutableStateFlow(NowPlayingState())
 
@@ -969,11 +1023,13 @@ class MainViewModelTest {
         val refreshedStations = mutableListOf<StationId>()
         val signedInStations = mutableListOf<StationId>()
         val signedOutStations = mutableListOf<StationId>()
+        val pendingRestores = mutableMapOf<StationId, CompletableDeferred<Unit>>()
 
         override fun observeAuth(stationId: StationId): Flow<AuthState> = state(stationId)
 
         override suspend fun restoreSession(stationId: StationId) {
             restoredStations += stationId
+            pendingRestores[stationId]?.await()
         }
 
         override suspend fun refreshChallenge(stationId: StationId) {

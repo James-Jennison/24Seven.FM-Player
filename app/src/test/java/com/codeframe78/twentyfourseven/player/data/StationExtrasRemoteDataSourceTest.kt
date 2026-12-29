@@ -14,6 +14,23 @@ class StationExtrasRemoteDataSourceTest {
     private val station = StationId("sst")
 
     @Test
+    fun `a 403 on Edit profile ends the session only when the home page shows a visitor`() = runTest {
+        fun refusingPages(home: String) = FakeStationPages { _, path, _ ->
+            if (path == "/") home else throw StationHttpException(403)
+        }
+        val visitor = refusingPages("<a href='/modules.php?name=Your_Account&op=new_user'>Register</a>")
+        val member = refusingPages("<a href='/modules.php?name=Your_Account&op=logout'>Logout</a>")
+
+        val signedOut = runCatching { StationExtrasRemoteDataSource(visitor).profileEditForm(station) }.exceptionOrNull()
+        val refused = runCatching { StationExtrasRemoteDataSource(member).profileEditForm(station) }.exceptionOrNull()
+
+        assertTrue(signedOut is FavoritesAuthenticationRequiredException)
+        assertTrue(visitor.expired)
+        assertTrue(refused is StationHttpException)
+        assertFalse(member.expired)
+    }
+
+    @Test
     fun `history asks for the middle of the two-hour block`() = runTest {
         val pages = FakeStationPages { _, _, _ -> StationExtrasFixtures.history() }
 

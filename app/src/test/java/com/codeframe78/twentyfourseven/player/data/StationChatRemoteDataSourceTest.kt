@@ -133,6 +133,8 @@ class StationChatRemoteDataSourceTest {
                 URI(ORIGIN),
                 HttpCookie("user", "test").apply { path = "/"; domain = URI(ORIGIN).host; secure = true },
             )
+            // A signed-in station also has its account name saved.
+            sessions.persistAuthenticated(stationId, ORIGIN, "Listener")
         }
         var posted = false
         var reads = 0

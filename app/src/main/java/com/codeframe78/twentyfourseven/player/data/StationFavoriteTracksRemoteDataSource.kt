@@ -144,7 +144,10 @@ internal class StationFavoriteTracksRemoteDataSource(
 
     private fun authenticatedCookieManager(stationId: StationId, origin: String): CookieManager {
         return sessions.cookieManager(stationId, origin).also { manager ->
-            if (manager.cookieStore.cookies.isEmpty()) throw FavoritesAuthenticationRequiredException()
+            // Cookies without a saved sign-in belong to an open sign-in form and are not used to read favorites.
+            if (manager.cookieStore.cookies.isEmpty() || sessions.displayName(stationId) == null) {
+                throw FavoritesAuthenticationRequiredException()
+            }
         }
     }
 
