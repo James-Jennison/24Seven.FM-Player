@@ -81,12 +81,12 @@ class ChatMonitorSettingTest {
     private fun repository(controller: ForegroundChatMonitorController, blocked: Boolean = false) =
         AndroidCommunityNotificationRepository(FakePreferences(stored), ChatMentionNotifier { }, controller) { blocked }
 
-    private class FakeController(private val running: Boolean) : ForegroundChatMonitorController {
+    private class FakeController(private val running: Boolean, private val startSucceeds: Boolean = true) : ForegroundChatMonitorController {
         var starts = 0
 
         override fun start(stationId: StationId): Boolean {
             starts++
-            return true
+            return startSucceeds
         }
 
         override fun stop(stationId: StationId) = Unit
