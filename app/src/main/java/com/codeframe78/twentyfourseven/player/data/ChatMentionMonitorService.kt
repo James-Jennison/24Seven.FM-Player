@@ -29,9 +29,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
  * A visible, user-started monitor for one opted-in station chat. While the user leaves it on it is started again
@@ -40,6 +43,7 @@ import kotlinx.coroutines.runBlocking
 class ChatMentionMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var monitorJob: Job? = null
+    private val refreshLock = Mutex()
 
     private val container get() = (application as RadioApplication).appContainer
     private val monitor by lazy {
@@ -54,14 +58,14 @@ class ChatMentionMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopFromUserAction(intent.stationId())
+            stopFromUserAction(intent.stationId(), startId)
             return START_NOT_STICKY
         }
 
         val stationId = intent?.stationId() ?: runBlocking {
             container.communityNotificationRepository.observeSettings().first().foregroundMonitorStationId
         } ?: run {
-            stopMonitoring()
+            stopMonitoring(startId)
             return START_NOT_STICKY
         }
         // Android 12 and later can refuse to promote a service the system restarted in the background. The setting
@@ -69,19 +73,21 @@ class ChatMentionMonitorService : Service() {
         val promoted = runCatching { startForeground(NOTIFICATION_ID, monitorNotification(stationId)) }.isSuccess
         if (!promoted) {
             isRunning = false
-            stopMonitoring()
+            stopMonitoring(startId)
             return START_NOT_STICKY
         }
         isRunning = true
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
-            while (isActive && monitor.refresh(stationId)) {
-                delay(POLL_INTERVAL_MILLIS)
-            }
-            monitor.stopReason?.let { reason ->
-                container.communityNotificationRepository.stopForegroundChatMonitor(stationId, reason)
-            }
-            stopMonitoring()
+            runChatMentionMonitor(
+                monitor = monitor,
+                stationId = stationId,
+                notifications = container.communityNotificationRepository,
+                refreshLock = refreshLock,
+                serviceThread = Dispatchers.Main.immediate,
+                pollIntervalMillis = POLL_INTERVAL_MILLIS,
+                stopService = { stopMonitoring(startId) },
+            )
         }
         return START_STICKY
     }
@@ -95,23 +101,24 @@ class ChatMentionMonitorService : Service() {
         super.onDestroy()
     }
 
-    private fun stopFromUserAction(stationId: StationId?) {
+    private fun stopFromUserAction(stationId: StationId?, startId: Int) {
         monitorJob?.cancel()
         if (stationId == null) {
-            stopMonitoring()
+            stopMonitoring(startId)
             return
         }
         monitorJob = serviceScope.launch {
             container.communityNotificationRepository.setForegroundChatMonitorEnabled(stationId, false)
-            stopMonitoring()
+            withContext(Dispatchers.Main.immediate) { stopMonitoring(startId) }
         }
     }
 
-    private fun stopMonitoring() {
+    /** A start that arrived after [startId], even one not yet delivered, keeps the service alive. */
+    private fun stopMonitoring(startId: Int) {
         monitorJob?.cancel()
         monitorJob = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun monitorNotification(stationId: StationId): Notification {
@@ -166,6 +173,34 @@ class ChatMentionMonitorService : Service() {
             Intent(context, ChatMentionMonitorService::class.java)
                 .setAction(ACTION_STOP)
                 .putExtra(EXTRA_STATION_ID, stationId.canonicalized().value)
+    }
+}
+
+/**
+ * Polls until the monitor must stop, then ends the service. A job cancelled for a newer start leaves the service
+ * alone: the stop runs on [serviceThread], where starts are delivered, and only if this job is still in charge.
+ */
+internal suspend fun runChatMentionMonitor(
+    monitor: ForegroundChatMentionMonitor,
+    stationId: StationId,
+    notifications: CommunityNotificationRepository,
+    refreshLock: Mutex,
+    serviceThread: CoroutineContext,
+    pollIntervalMillis: Long,
+    stopService: () -> Unit,
+) {
+    var stopReason: ForegroundMonitorStopReason? = null
+    // The monitor is shared between starts, and a cancelled job can still be inside a refresh.
+    while (
+        refreshLock.withLock {
+            monitor.refresh(stationId).also { keepGoing -> if (!keepGoing) stopReason = monitor.stopReason }
+        }
+    ) {
+        delay(pollIntervalMillis)
+    }
+    withContext(serviceThread) {
+        stopReason?.let { reason -> notifications.stopForegroundChatMonitor(stationId, reason) }
+        stopService()
     }
 }
 

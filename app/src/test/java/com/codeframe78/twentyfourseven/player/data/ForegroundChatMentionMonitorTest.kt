@@ -18,15 +18,23 @@ import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyState
 import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ForegroundChatMentionMonitorTest {
     @Test
     fun `refreshes and processes a snapshot only for opted-in signed-in station`() = runTest {
@@ -147,6 +155,78 @@ class ForegroundChatMentionMonitorTest {
 
         assertTrue(monitor.refresh(stationId))
         assertEquals(null, chat.refreshedStation)
+    }
+
+    @Test
+    fun `a job cancelled for a newer start does not end the service`() = runTest {
+        val stationId = StationId("sst")
+        val notifications = FakeNotifications(stationId)
+        var job: Job? = null
+        // The newer start cancels this job after the refresh's last suspension, so the refresh still returns.
+        val monitor = ForegroundChatMentionMonitor(
+            FakeChatRepository(ChatState(stationId)),
+            FakeAuthRepository(AuthState(stationId, AuthStatus.SignedIn, "Listener")),
+            FakeSafetyRepository(visibleSafety()),
+            notifications,
+            notificationsBlocked = {
+                job?.cancel()
+                true
+            },
+        )
+        assertTrue(monitor.refresh(stationId))
+        var stops = 0
+
+        job = launch(start = CoroutineStart.LAZY) {
+            runChatMentionMonitor(
+                monitor,
+                stationId,
+                notifications,
+                Mutex(),
+                coroutineContext.minusKey(Job),
+                60_000L,
+            ) { stops++ }
+        }
+        job.join()
+
+        assertEquals(0, stops)
+    }
+
+    @Test
+    fun `a new start refreshes only after the last one has left the shared monitor`() = runTest {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val release = CompletableDeferred<Unit>()
+        val restored = mutableListOf<StationId>()
+        val auth = object : AuthRepository by FakeAuthRepository(AuthState(sst, AuthStatus.SigningIn)) {
+            override suspend fun restoreSession(stationId: StationId) {
+                restored += stationId
+                if (stationId == sst) release.await()
+            }
+        }
+        val notifications = FakeNotifications(sst)
+        val shared = ForegroundChatMentionMonitor(
+            FakeChatRepository(ChatState(sst)),
+            auth,
+            FakeSafetyRepository(visibleSafety()),
+            notifications,
+        )
+        val lock = Mutex()
+        fun start(stationId: StationId) = launch {
+            runChatMentionMonitor(shared, stationId, notifications, lock, coroutineContext.minusKey(Job), 60_000L) {}
+        }
+
+        val first = start(sst)
+        runCurrent()
+        notifications.switchMonitorTo(dfm)
+        val second = start(dfm)
+        runCurrent()
+        assertEquals(listOf(sst), restored)
+
+        release.complete(Unit)
+        first.cancel()
+        runCurrent()
+        assertEquals(listOf(sst, dfm), restored)
+        second.cancel()
     }
 
     @Test
