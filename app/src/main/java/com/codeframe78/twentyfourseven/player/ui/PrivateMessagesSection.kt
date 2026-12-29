@@ -96,6 +96,9 @@ internal data class PrivateMessageActions(
     val onReply: () -> Unit = {},
     val onNewMessage: (String) -> Unit = {},
     val onSend: (String, String) -> Unit = { _, _ -> },
+    /** Subject, body, and whether the review step is showing, as they change. */
+    val onDraftChange: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    val onEditAgain: () -> Unit = {},
     val onCancelCompose: () -> Unit = {},
 )
 
@@ -609,10 +612,12 @@ private fun MessageBlocks(body: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun PrivateMessageComposeDialog(compose: PrivateMessageCompose?, actions: PrivateMessageActions) {
     if (compose == null) return
-    // The draft lives only in memory: it is not saved across process death or written anywhere.
+    // The draft lives only in memory: it is handed to the repository as it is typed, so a rotation or fold
+    // brings it back, and it is not saved across process death or written anywhere.
     var subject by remember(compose.recipient, compose.isReply) { mutableStateOf(compose.subject) }
     var body by remember(compose.recipient, compose.isReply) { mutableStateOf(compose.body) }
-    var reviewing by remember(compose.recipient, compose.isReply) { mutableStateOf(false) }
+    var reviewing by remember(compose.recipient, compose.isReply) { mutableStateOf(compose.reviewing) }
+    fun keepDraft() = actions.onDraftChange(subject, body, reviewing)
     LaunchedEffect(compose.status) {
         if (compose.status == PrivateMessageComposeStatus.Ready && subject.isEmpty() && body.isEmpty()) {
             subject = compose.subject
@@ -662,14 +667,28 @@ internal fun PrivateMessageComposeDialog(compose: PrivateMessageCompose?, action
                             CircularProgressIndicator(Modifier.size(24.dp))
                             Text(if (sending) "Sending…" else "Preparing…")
                         }
-                        !editable -> Text(
-                            privateMessageComposeResult(compose),
-                            color = if (compose.status == PrivateMessageComposeStatus.Sent) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                        )
+                        !editable -> Column(
+                            Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                privateMessageComposeResult(compose),
+                                color = if (compose.status == PrivateMessageComposeStatus.Sent) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                            )
+                            // Words the station may not have are shown so they can be read and copied.
+                            if (compose.status != PrivateMessageComposeStatus.Sent && body.isNotBlank()) {
+                                SelectionContainer(Modifier.testTag("private_message_unsent_text")) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(subject, style = MaterialTheme.typography.titleMedium)
+                                        Text(body, style = MaterialTheme.typography.bodyLarge)
+                                    }
+                                }
+                            }
+                        }
                         reviewing -> Column(
                             Modifier.verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -685,14 +704,20 @@ internal fun PrivateMessageComposeDialog(compose: PrivateMessageCompose?, action
                         else -> {
                             OutlinedTextField(
                                 value = subject,
-                                onValueChange = { subject = it.take(MAX_PRIVATE_MESSAGE_SUBJECT_CHARACTERS) },
+                                onValueChange = {
+                                    subject = it.take(MAX_PRIVATE_MESSAGE_SUBJECT_CHARACTERS)
+                                    keepDraft()
+                                },
                                 label = { Text("Subject") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("private_message_subject"),
                             )
                             OutlinedTextField(
                                 value = body,
-                                onValueChange = { body = it.take(MAX_PRIVATE_MESSAGE_BODY_CHARACTERS) },
+                                onValueChange = {
+                                    body = it.take(MAX_PRIVATE_MESSAGE_BODY_CHARACTERS)
+                                    keepDraft()
+                                },
                                 label = { Text("Message") },
                                 // The limit only matters once it is close.
                                 supportingText = if (body.length >= MAX_PRIVATE_MESSAGE_BODY_CHARACTERS - 500) {
@@ -713,7 +738,10 @@ internal fun PrivateMessageComposeDialog(compose: PrivateMessageCompose?, action
                 ) {
                     when {
                         editable && reviewing -> {
-                            TextButton(onClick = { reviewing = false }) { Text("Edit") }
+                            TextButton(onClick = {
+                                reviewing = false
+                                keepDraft()
+                            }) { Text("Edit") }
                             Button(
                                 onClick = { actions.onSend(subject.trim(), body.trim()) },
                                 enabled = canSend,
@@ -727,12 +755,26 @@ internal fun PrivateMessageComposeDialog(compose: PrivateMessageCompose?, action
                         editable -> {
                             TextButton(onClick = actions.onCancelCompose) { Text("Discard") }
                             Button(
-                                onClick = { reviewing = true },
+                                onClick = {
+                                    reviewing = true
+                                    keepDraft()
+                                },
                                 enabled = canSend,
                                 modifier = Modifier.testTag("private_message_review"),
                             ) { Text("Review") }
                         }
-                        else -> TextButton(onClick = actions.onCancelCompose, enabled = !sending) { Text("Close") }
+                        else -> {
+                            if (compose.status == PrivateMessageComposeStatus.Failed && body.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        reviewing = false
+                                        actions.onEditAgain()
+                                    },
+                                    modifier = Modifier.testTag("private_message_edit_again"),
+                                ) { Text("Edit again") }
+                            }
+                            TextButton(onClick = actions.onCancelCompose, enabled = !sending) { Text("Close") }
+                        }
                     }
                 }
             }

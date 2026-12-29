@@ -300,6 +300,8 @@ class MainActivity : AppCompatActivity() {
                             onReply = viewModel::replyToPrivateMessage,
                             onNewMessage = viewModel::beginPrivateMessage,
                             onSend = viewModel::sendPrivateMessage,
+                            onDraftChange = viewModel::updatePrivateMessageDraft,
+                            onEditAgain = viewModel::editUnsentPrivateMessage,
                             onCancelCompose = viewModel::cancelPrivateMessage,
                         ),
                         albumActions = AlbumActions(
@@ -327,6 +329,7 @@ class MainActivity : AppCompatActivity() {
                             onCloseMembers = viewModel::closeMembers,
                             onRefreshCalendar = viewModel::refreshCalendar,
                             onOpenProfileEditor = viewModel::openProfileEditor,
+                            onProfileDraftChange = viewModel::updateProfileDraft,
                             onSaveProfile = viewModel::saveProfile,
                             onCloseProfileEditor = viewModel::closeProfileEditor,
                             onChangeFavorite = viewModel::changeFavorite,

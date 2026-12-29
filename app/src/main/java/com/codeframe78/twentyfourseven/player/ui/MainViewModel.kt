@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.codeframe78.twentyfourseven.player.domain.normalizedCommunityIdentity
+import com.codeframe78.twentyfourseven.player.domain.OnlineMember
+import com.codeframe78.twentyfourseven.player.domain.MembersState
+import com.codeframe78.twentyfourseven.player.domain.AlbumReviewsState
 import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.domain.StationCapabilities
 import com.codeframe78.twentyfourseven.player.domain.StationId
@@ -783,6 +787,15 @@ class MainViewModel(
         privateMessages.send(station.id, subject, body)
     }
 
+    fun updatePrivateMessageDraft(subject: String, body: String, reviewing: Boolean) = viewModelScope.launch {
+        privateMessages.updateDraft(stations.observeSelectedStation().first().id, subject, body, reviewing)
+    }
+
+    fun editUnsentPrivateMessage() = viewModelScope.launch {
+        val station = privateMessageStation(sending = true) ?: return@launch
+        privateMessages.editAgain(station.id)
+    }
+
     fun cancelPrivateMessage() = viewModelScope.launch {
         privateMessages.cancelCompose(stations.observeSelectedStation().first().id)
     }
@@ -893,6 +906,10 @@ class MainViewModel(
     fun openProfileEditor() = viewModelScope.launch {
         val station = signedInStation { it.supportsProfileEditing } ?: return@launch
         extras.openProfileEditor(station.id)
+    }
+
+    fun updateProfileDraft(profile: EditableProfile) = viewModelScope.launch {
+        extras.updateProfileDraft(stations.observeSelectedStation().first().id, profile)
     }
 
     fun saveProfile(profile: EditableProfile) = viewModelScope.launch {
@@ -1006,6 +1023,8 @@ class MainViewModel(
         albumBrowser.value = null
         extras.closeMemberFavorites(stationId)
         extras.closeProfile(stationId)
+        extras.closeHistory(stationId)
+        extras.closeMembers(stationId)
         requests.confirmRequest(
             stationId,
             RequestConfirmationContext(
@@ -1219,7 +1238,37 @@ private fun StationExtrasState.withCommunityVisibility(
     } else {
         news.copy(stories = news.stories.map { it.copy(author = null) })
     },
+    // Reviews are members' own writing: hidden without community access, and never shown from a blocked member.
+    albumReviews = if (safety.canViewCommunityContent) {
+        val shown = albumReviews.reviews.filterNot { safety.isBlocked(stationId, it.author) }
+        albumReviews.copy(reviews = shown, hiddenBlockedReviews = albumReviews.reviews.size - shown.size)
+    } else {
+        AlbumReviewsState()
+    },
+    members = if (safety.canViewCommunityContent) {
+        val online = members.online.filterNot { safety.blocks(stationId, it) }
+        members.copy(
+            online = online,
+            members = members.members.filterNot { safety.isBlocked(stationId, it.username) },
+            hiddenBlockedOnline = members.online.size - online.size,
+        )
+    } else {
+        MembersState()
+    },
+    recentlyAdded = recentlyAdded.copy(
+        batches = recentlyAdded.batches.map { batch ->
+            val hide = !safety.canViewCommunityContent || safety.isBlocked(stationId, batch.author)
+            if (hide) batch.copy(author = null) else batch
+        },
+    ),
 )
+
+/** A blocked member is also recognised under the shortened name the station sometimes prints. */
+private fun CommunitySafetyState.blocks(stationId: StationId, member: OnlineMember): Boolean {
+    if (!member.isNameTruncated) return isBlocked(stationId, member.username)
+    val shortened = member.username.removeSuffix("...").normalizedCommunityIdentity()
+    return blockedUsers.any { it.stationId == stationId && it.normalizedIdentity.startsWith(shortened) }
+}
 
 private fun QueueState.withCommunityVisibility(
     stationId: StationId,

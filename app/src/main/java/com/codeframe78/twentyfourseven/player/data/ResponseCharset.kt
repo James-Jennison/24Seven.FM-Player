@@ -9,7 +9,10 @@ private val DECLARED_CHARSET = Regex("charset\\s*=\\s*\"?([^;\"\\s]+)", RegexOpt
  *
  * The stations serve some pages as UTF-8 and others as ISO-8859-1, so a fixed choice garbles accented text.
  */
-internal fun declaredCharset(contentType: String?, fallback: Charset): Charset = contentType
+internal fun declaredCharset(contentType: String?, fallback: Charset): Charset =
+    declaredCharsetOrNull(contentType) ?: fallback
+
+/** The declared character set, or null when the response names none this device knows. */
+internal fun declaredCharsetOrNull(contentType: String?): Charset? = contentType
     ?.let { DECLARED_CHARSET.find(it)?.groupValues?.get(1) }
     ?.let { name -> runCatching { Charset.forName(name) }.getOrNull() }
-    ?: fallback

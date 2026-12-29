@@ -80,6 +80,7 @@ import com.codeframe78.twentyfourseven.player.domain.EditableProfile
 import com.codeframe78.twentyfourseven.player.domain.FavoriteChangeStatus
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
 import com.codeframe78.twentyfourseven.player.domain.MemberSummary
+import com.codeframe78.twentyfourseven.player.domain.MembersState
 import com.codeframe78.twentyfourseven.player.domain.MembersStatus
 import com.codeframe78.twentyfourseven.player.domain.loadFailureText
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditStatus
@@ -135,7 +136,14 @@ internal fun AlbumReviewsSection(state: MainUiState, albumId: String, actions: S
             }
             AlbumReviewsStatus.Ready -> {
                 if (reviews.reviews.isEmpty()) {
-                    Text("No member has reviewed this album yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (reviews.hiddenBlockedReviews > 0) {
+                            "Reviews from members you blocked are hidden."
+                        } else {
+                            "No member has reviewed this album yet."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 reviews.reviews.forEach { review -> AlbumReviewCard(review) }
             }
@@ -392,6 +400,17 @@ private fun CalendarDayCard(day: CalendarDay, isToday: Boolean, showsMembers: Bo
     }
 }
 
+/** The station's own counts: website visitors, which are not its listeners, members online, and members overall. */
+internal fun onlineCountsLabel(members: MembersState): String {
+    // Blocked members are not named, but they still count as online.
+    val online = members.online.size + members.hiddenBlockedOnline
+    return listOfNotNull(
+        members.visitors?.let { "$it ${if (it == 1) "visitor" else "visitors"} on the site" },
+        "$online ${if (online == 1) "member" else "members"} online",
+        members.totalMembers?.let { "$it members overall" },
+    ).joinToString(" · ")
+}
+
 /** The members list with the Online Now block above it, opened over the current tab from More or the chat bar. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -422,13 +441,10 @@ internal fun MembersDialog(state: MainUiState, actions: StationExtrasActions) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Online now", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            val counts = listOfNotNull(
-                                members.visitors?.let { "$it listening" },
-                                "${members.online.size} ${if (members.online.size == 1) "member" else "members"} online",
-                                members.totalMembers?.let { "$it members overall" },
-                            ).joinToString(" · ")
+                            val onlineCount = members.online.size + members.hiddenBlockedOnline
+                            val counts = onlineCountsLabel(members)
                             Text(counts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (members.online.isEmpty() && members.status == MembersStatus.Ready) {
+                            if (onlineCount == 0 && members.status == MembersStatus.Ready) {
                                 Text("No member is signed in right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -436,7 +452,8 @@ internal fun MembersDialog(state: MainUiState, actions: StationExtrasActions) {
                                     val opener = LocalMemberProfileOpener.current
                                     AssistChip(
                                         onClick = { opener?.invoke(member.username) },
-                                        enabled = opener != null,
+                                        // A shortened name matches no profile.
+                                        enabled = opener != null && !member.isNameTruncated,
                                         label = { Text(member.username) },
                                         leadingIcon = {
                                             Box(Modifier.size(10.dp).clip(CircleShape).background(OnlineGreen))
@@ -601,7 +618,13 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
     if (edit.status == ProfileEditStatus.Closed) return
     val station = state.selectedStation ?: return
     val form = edit.form
-    var draft by remember(form) { mutableStateOf(form?.profile ?: EditableProfile()) }
+    // The draft is also held by the repository, so a rotation or fold starts again from what had been typed. A new
+    // form or a finished save starts again from what the station has.
+    var draft by remember(form, edit.status) { mutableStateOf(edit.draft ?: form?.profile ?: EditableProfile()) }
+    fun change(next: EditableProfile) {
+        draft = next
+        actions.onProfileDraftChange(next)
+    }
     var choosingFlag by rememberSaveable { mutableStateOf(false) }
     val busy = edit.status == ProfileEditStatus.Saving || edit.status == ProfileEditStatus.Loading
     androidx.compose.ui.window.Dialog(
@@ -653,8 +676,8 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        ProfileField("Real name", draft.realName, 60, "profile_edit_real_name") { draft = draft.copy(realName = it) }
-                        ProfileField("Location", draft.location, 100, "profile_edit_location") { draft = draft.copy(location = it) }
+                        ProfileField("Real name", draft.realName, 60, "profile_edit_real_name") { change(draft.copy(realName = it)) }
+                        ProfileField("Location", draft.location, 100, "profile_edit_location") { change(draft.copy(location = it)) }
                         val flagLabel = form.flags.firstOrNull { it.value == draft.flag }?.label ?: "Not chosen"
                         Surface(
                             onClick = { choosingFlag = true },
@@ -668,20 +691,20 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
                                 Text(flagLabel, style = MaterialTheme.typography.bodyLarge)
                             }
                         }
-                        ProfileField("Occupation", draft.occupation, 100, "profile_edit_occupation") { draft = draft.copy(occupation = it) }
-                        ProfileField("Interests", draft.interests, 100, "profile_edit_interests") { draft = draft.copy(interests = it) }
-                        ProfileField("Website", draft.website, 255, "profile_edit_website") { draft = draft.copy(website = it) }
-                        ProfileField("Signature", draft.signature, 500, "profile_edit_signature", minLines = 2) { draft = draft.copy(signature = it) }
-                        ProfileField("About you", draft.bio, 1024, "profile_edit_bio", minLines = 3) { draft = draft.copy(bio = it) }
-                        ProfileSwitch("Station newsletter", draft.newsletter, "profile_edit_newsletter") { draft = draft.copy(newsletter = it) }
-                        ProfileSwitch("Hide my online status", draft.hideOnlineStatus, "profile_edit_hide_online") { draft = draft.copy(hideOnlineStatus = it) }
+                        ProfileField("Occupation", draft.occupation, 100, "profile_edit_occupation") { change(draft.copy(occupation = it)) }
+                        ProfileField("Interests", draft.interests, 100, "profile_edit_interests") { change(draft.copy(interests = it)) }
+                        ProfileField("Website", draft.website, 255, "profile_edit_website") { change(draft.copy(website = it)) }
+                        ProfileField("Signature", draft.signature, 500, "profile_edit_signature", minLines = 2) { change(draft.copy(signature = it)) }
+                        ProfileField("About you", draft.bio, 1024, "profile_edit_bio", minLines = 3) { change(draft.copy(bio = it)) }
+                        ProfileSwitch("Station newsletter", draft.newsletter, "profile_edit_newsletter") { change(draft.copy(newsletter = it)) }
+                        ProfileSwitch("Hide my online status", draft.hideOnlineStatus, "profile_edit_hide_online") { change(draft.copy(hideOnlineStatus = it)) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)) {
                             Button(
                                 onClick = { actions.onSaveProfile(draft) },
                                 enabled = !busy && draft != form.profile,
                                 modifier = Modifier.testTag("profile_edit_save"),
                             ) { Text(if (edit.status == ProfileEditStatus.Saving) "Saving…" else "Save to ${station.shortName}") }
-                            TextButton(onClick = { draft = form.profile }, enabled = !busy && draft != form.profile) { Text("Reset") }
+                            TextButton(onClick = { change(form.profile) }, enabled = !busy && draft != form.profile) { Text("Reset") }
                         }
                     }
                 }
@@ -714,7 +737,7 @@ internal fun ProfileEditDialog(state: MainUiState, actions: StationExtrasActions
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(role = Role.Button) {
-                                        draft = draft.copy(flag = option.value)
+                                        change(draft.copy(flag = option.value))
                                         choosingFlag = false
                                     }
                                     .padding(vertical = 10.dp),

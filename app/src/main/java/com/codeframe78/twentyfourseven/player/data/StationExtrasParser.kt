@@ -201,7 +201,7 @@ internal class StationExtrasParser {
         const val MAX_HISTORY_ENTRIES = 120
         const val MAX_REQUEST_MESSAGE_CHARACTERS = 240
         const val MAX_STORIES = 10
-        const val MAX_STORY_CHARACTERS = 8_000
+        const val MAX_STORY_CHARACTERS = 30_000
         const val MAX_STORY_COVERS = 4
         val CLOCK_TIME = Regex("\\d{2}:\\d{2}:\\d{2}")
         val TRACK_LENGTH = Regex("\\d{1,3}:\\d{2}")

@@ -224,4 +224,15 @@ internal object StationExtrasFixtures {
         Thanks to our contributors.</div></div></div></article>
         </div></body></html>
     """.trimIndent()
+
+    @Test
+    fun `a story listing a hundred and twenty albums is kept to the last one`() {
+        val albums = (1..120).joinToString("") { "<li>Composer of a fairly long name - 2026 - Album title number $it (Original Score)</li>" }
+        val html = "<article class=\"news-story\"><header><h2><a href=\"/modules.php?name=News&amp;file=article&amp;sid=1\">Update</a></h2></header>" +
+            "<div class=\"news-story-body\"><ul>$albums</ul></div></article>"
+
+        val story = parser.parseNews(html, origin).single()
+
+        assertTrue(story.body.contains("Album title number 120 "))
+    }
 }

@@ -127,6 +127,45 @@ class StationPrivateMessagesRemoteDataSourceTest {
         assertEquals("GET /modules.php?name=Private_Messages&file=index&mode=post&u=4821", pages.requests.last())
     }
 
+    @Test
+    fun `a profile page without a message link falls back to the profile card's member number`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            when {
+                "op=userinfo" in path -> "<html><body><p>Forum profile</p></body></html>"
+                "hoverCardAJAX" in path -> "{\"profile\":{\"id\":4821,\"username\":\"Listener\"}}"
+                else -> PrivateMessageFixtures.formPage(recipient = "Listener", memberNumber = "4821")
+            }
+        }
+
+        val found = StationPrivateMessagesRemoteDataSource(pages).messageForm(station, "Listener")
+
+        assertEquals("Listener", found?.recipient)
+        assertEquals("GET /modules.php?name=Private_Messages&file=index&mode=post&u=4821", pages.requests.last())
+    }
+
+    @Test
+    fun `a message is posted in the form's character set`() = runTest {
+        val latin = java.nio.charset.Charset.forName("windows-1252")
+        val pages = FakeStationPages { _, path, _ ->
+            when {
+                "op=userinfo" in path ->
+                    "<a href=\"modules.php?name=Private_Messages&amp;mode=post&amp;u=4821\">PM</a>"
+                "mode=post" in path -> PrivateMessageFixtures.formPage(recipient = "Listener", memberNumber = "4821")
+                else -> PrivateMessageFixtures.folderPage(firstSubject = "Hello", firstCorrespondent = "Listener")
+            }
+        }
+        pages.declaredCharset = java.nio.charset.StandardCharsets.ISO_8859_1
+        val source = StationPrivateMessagesRemoteDataSource(pages)
+
+        val found = source.messageForm(station, "Listener")!!
+        source.send(station, found, "Hello", "A short note")
+
+        assertEquals(latin, found.charset)
+        assertEquals(listOf(latin), pages.postedCharsets)
+        // Accents and curly quotes fit; anything else goes as a reference, as a browser sends it.
+        assertEquals("\u00e9 \u2019 &#128512;", numericReferences("\u00e9 \u2019 \uD83D\uDE00", latin))
+    }
+
     private companion object {
         const val VISITOR_HOME = "<a href='/modules.php?name=Your_Account&op=new_user'>Register</a>"
         const val MEMBER_HOME = "<a href='/modules.php?name=Your_Account&op=logout'>Logout</a>"

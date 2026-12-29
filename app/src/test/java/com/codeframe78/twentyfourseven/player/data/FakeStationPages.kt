@@ -12,6 +12,8 @@ internal class FakeStationPages(
     val requests = mutableListOf<String>()
     val posted = mutableListOf<List<Pair<String, String>>>()
     val referers = mutableListOf<String?>()
+    val postedCharsets = mutableListOf<Charset>()
+    var declaredCharset: Charset? = null
     var expired = false
         private set
 
@@ -26,7 +28,7 @@ internal class FakeStationPages(
 
     override fun get(stationId: StationId, path: String, maxCharacters: Int): StationPageResponse {
         requests += "GET $path"
-        return StationPageResponse(respond("GET", path, emptyList()), URI(ORIGIN).resolve(path))
+        return StationPageResponse(respond("GET", path, emptyList()), URI(ORIGIN).resolve(path), declaredCharset)
     }
 
     override fun postForm(
@@ -39,6 +41,7 @@ internal class FakeStationPages(
     ): StationPageResponse {
         requests += "POST $path"
         referers += referer
+        postedCharsets += charset
         posted += fields
         return StationPageResponse(respond("POST", path, fields), URI(ORIGIN).resolve(path))
     }

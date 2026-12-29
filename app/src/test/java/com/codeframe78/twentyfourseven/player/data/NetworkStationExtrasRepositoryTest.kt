@@ -295,6 +295,25 @@ class NetworkStationExtrasRepositoryTest {
     }
 
     @Test
+    fun `unsaved profile changes are held through a failed save and dropped once saved`() = runTest {
+        val edited = EditableProfile(realName = "Pat L.", bio = "New bio")
+        val failing = NetworkStationExtrasRepository(FakeRemote(saveFailure = StationHttpException(503)))
+        failing.openProfileEditor(station)
+        failing.updateProfileDraft(station, edited)
+        assertEquals(edited, failing.observeExtras(station).first().profileEdit.draft)
+        failing.saveProfile(station, edited)
+        assertEquals(edited, failing.observeExtras(station).first().profileEdit.draft)
+        failing.closeProfileEditor(station)
+        assertNull(failing.observeExtras(station).first().profileEdit.draft)
+
+        val saving = NetworkStationExtrasRepository(FakeRemote())
+        saving.openProfileEditor(station)
+        saving.updateProfileDraft(station, edited)
+        saving.saveProfile(station, edited)
+        assertNull(saving.observeExtras(station).first().profileEdit.draft)
+    }
+
+    @Test
     fun `every station page names a server error as the station's problem and an offline failure as a plain failure`() = runTest {
         for ((failure, stationSide) in listOf<Pair<Exception, Boolean>>(
             StationHttpException(500) to true,

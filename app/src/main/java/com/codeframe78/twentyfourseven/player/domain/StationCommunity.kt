@@ -1,10 +1,12 @@
 package com.codeframe78.twentyfourseven.player.domain
 
+import java.nio.charset.Charset
 import java.time.MonthDay
 
 /** One album the station added to its playlist, as listed on the station's Recently Added page. */
 data class RecentlyAddedAlbum(
-    val albumId: String,
+    /** Null for an album the station lists by name only, which cannot be opened. */
+    val albumId: String?,
     val title: String,
     val coverUrl: String?,
 )
@@ -42,6 +44,8 @@ data class AlbumReviewsState(
     val albumId: String? = null,
     val status: AlbumReviewsStatus = AlbumReviewsStatus.Closed,
     val reviews: List<AlbumReview> = emptyList(),
+    /** Reviews left out because the listener blocked their authors. */
+    val hiddenBlockedReviews: Int = 0,
     val stationSide: Boolean = false,
 )
 
@@ -50,6 +54,8 @@ data class OnlineMember(
     val username: String,
     val memberNumber: String?,
     val countryName: String?,
+    /** The station shortened a long name with "..." and the full one could not be read. */
+    val isNameTruncated: Boolean = false,
 )
 
 /** One row of the station's members list. */
@@ -85,6 +91,8 @@ data class MembersState(
     /** The offset of the next page the station would serve, or null when the list is complete. */
     val nextStart: Int? = null,
     val stationSide: Boolean = false,
+    /** Online members left out because the listener blocked them. */
+    val hiddenBlockedOnline: Int = 0,
 )
 
 /** One line of the station's calendar: a theme day, a composer's birthday, or a member's birthday. */
@@ -145,6 +153,8 @@ data class ProfileEditForm(
     val fields: List<Pair<String, String>>,
     val profile: EditableProfile,
     val flags: List<FlagOption>,
+    /** The character set the station's page asks for the profile in. */
+    val charset: Charset = Charsets.UTF_8,
 )
 
 enum class ProfileEditStatus { Closed, Loading, Ready, Saving, Saved, SignInRequired, Error }
@@ -153,4 +163,6 @@ data class ProfileEditState(
     val status: ProfileEditStatus = ProfileEditStatus.Closed,
     val form: ProfileEditForm? = null,
     val message: String? = null,
+    /** The member's unsaved changes, held in memory so a rotation or fold does not lose them. */
+    val draft: EditableProfile? = null,
 )

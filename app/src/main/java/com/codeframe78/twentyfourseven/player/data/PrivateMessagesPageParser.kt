@@ -10,6 +10,8 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import java.io.IOException
 import java.net.URI
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 
 internal data class PrivateMessagesPage(
     val messages: List<PrivateMessageSummary>,
@@ -25,6 +27,8 @@ internal data class PrivateMessageForm(
     val body: String,
     val hiddenFields: List<Pair<String, String>>,
     val saveCopyValue: String,
+    /** The character set the station's page asks for the message in. */
+    val charset: Charset = StandardCharsets.UTF_8,
 )
 
 internal class PrivateMessagesPageParser {
@@ -93,7 +97,7 @@ internal class PrivateMessagesPageParser {
         )
     }
 
-    fun parseForm(html: String, origin: String): PrivateMessageForm? {
+    fun parseForm(html: String, origin: String, responseCharset: Charset? = null): PrivateMessageForm? {
         val document = Jsoup.parse(html, origin)
         val message = document.selectFirst("textarea[name=message]") ?: return null
         val table = message.parents().firstOrNull { it.normalName() == "table" } ?: return null
@@ -111,6 +115,7 @@ internal class PrivateMessagesPageParser {
             hiddenFields = hidden,
             saveCopyValue = table.selectFirst("input[name=savecopy]")?.attr("value")
                 ?.takeIf(String::isNotEmpty) ?: "1",
+            charset = formCharset(message.parents().firstOrNull { it.normalName() == "form" }, document, responseCharset),
         )
     }
 

@@ -55,6 +55,8 @@ data class PrivateMessageCompose(
     val subject: String = "",
     val body: String = "",
     val isReply: Boolean = false,
+    /** The member is reading the message over before sending it. */
+    val reviewing: Boolean = false,
 )
 
 data class PrivateMessagesState(
@@ -84,7 +86,12 @@ interface PrivateMessagesRepository {
     suspend fun closeMessage(stationId: StationId)
     suspend fun beginReply(stationId: StationId)
     suspend fun beginMessage(stationId: StationId, recipient: String)
+    /** Keeps what has been typed in memory, so it outlives the screen being rebuilt by a rotation or fold. */
+    suspend fun updateDraft(stationId: StationId, subject: String, body: String, reviewing: Boolean)
     suspend fun send(stationId: StationId, subject: String, body: String)
+
+    /** Reopens a message that was not delivered, with a fresh station form and the member's own text. */
+    suspend fun editAgain(stationId: StationId)
     suspend fun cancelCompose(stationId: StationId)
     suspend fun clear(stationId: StationId)
 }
@@ -99,7 +106,9 @@ object UnavailablePrivateMessagesRepository : PrivateMessagesRepository {
     override suspend fun closeMessage(stationId: StationId) = Unit
     override suspend fun beginReply(stationId: StationId) = Unit
     override suspend fun beginMessage(stationId: StationId, recipient: String) = Unit
+    override suspend fun updateDraft(stationId: StationId, subject: String, body: String, reviewing: Boolean) = Unit
     override suspend fun send(stationId: StationId, subject: String, body: String) = Unit
+    override suspend fun editAgain(stationId: StationId) = Unit
     override suspend fun cancelCompose(stationId: StationId) = Unit
     override suspend fun clear(stationId: StationId) = Unit
 }

@@ -31,6 +31,28 @@ class StationExtrasRemoteDataSourceTest {
     }
 
     @Test
+    fun `a shortened online name is read in full from the member's profile card`() = runTest {
+        val home = "<b><u>Online Now:</u></b><br>" +
+            "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=35407'><font class='nick'>ChuckSchlongDi...</font></a><br>" +
+            "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=9'><font class='nick'>AnotherLongNam...</font></a><br>"
+        val pages = FakeStationPages { _, path, _ ->
+            when {
+                path == "/" -> home
+                path.endsWith("?u=35407") -> "{\"profile\":{\"id\":35407,\"username\":\"ChuckSchlongDinner\"}}"
+                else -> throw StationHttpException(404)
+            }
+        }
+
+        val members = StationExtrasRemoteDataSource(pages).onlineNow(station).members
+
+        assertEquals("ChuckSchlongDinner", members[0].username)
+        assertFalse(members[0].isNameTruncated)
+        // A name that cannot be read in full stays marked, so nothing is opened or addressed with it.
+        assertEquals("AnotherLongNam...", members[1].username)
+        assertTrue(members[1].isNameTruncated)
+    }
+
+    @Test
     fun `history asks for the middle of the two-hour block`() = runTest {
         val pages = FakeStationPages { _, _, _ -> StationExtrasFixtures.history() }
 

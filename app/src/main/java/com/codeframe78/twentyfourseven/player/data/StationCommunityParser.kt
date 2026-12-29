@@ -22,6 +22,9 @@ internal data class OnlineBlock(val members: List<OnlineMember>, val visitors: I
 /** One page of the members list and the offset of the page after it, when there is one. */
 internal data class MembersPage(val members: List<MemberSummary>, val nextStart: Int?)
 
+/** What the stations put at the end of a name they have shortened. */
+internal const val TRUNCATION_MARK = "..."
+
 /** Reads the stations' public community pages: who is online, the members list, and the birthdays calendar. */
 internal class StationCommunityParser {
     /** The members in the Online Now block of a station page; every field is null or empty when the block is missing. */
@@ -95,7 +98,13 @@ internal class StationCommunityParser {
                     name == "a" && PROFILE_LINK in node.attr("href") -> {
                         val username = node.text().trim().takeIf { it.isNotEmpty() && it.length <= MAX_NAME_CHARACTERS }
                         if (username != null) {
-                            members += OnlineMember(username, memberNumber(node.attr("href"), origin), countryName(flag))
+                            members += OnlineMember(
+                                username,
+                                memberNumber(node.attr("href"), origin),
+                                countryName(flag),
+                                isNameTruncated = username.length >= TRUNCATED_NAME_CHARACTERS &&
+                                    username.endsWith(TRUNCATION_MARK),
+                            )
                         }
                     }
                 }
@@ -228,6 +237,8 @@ internal class StationCommunityParser {
 
     private companion object {
         const val MAX_ONLINE = 200
+        // The stations print a long name as its first 14 characters and "...".
+        const val TRUNCATED_NAME_CHARACTERS = 17
         const val MAX_MEMBERS = 200
         const val MAX_CALENDAR_ENTRIES = 2_000
         const val MAX_NAME_CHARACTERS = 60

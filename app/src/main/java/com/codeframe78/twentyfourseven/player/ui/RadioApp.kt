@@ -330,7 +330,12 @@ internal fun RadioApp(
         LocalAlbumOpener provides albumOpener,
         LocalMessagesOpener provides messagesOpener,
     ) {
-        RadioAppContent(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions)
+        // A confirmed request shows its result in the Queue, so the messages screen it may have started from closes.
+        val confirmRequest: (String) -> Unit = { message ->
+            showMessages = false
+            onConfirmRequest(message)
+        }
+        RadioAppContent(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, confirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions)
         if (showMessages && messagesOpener != null) {
             PrivateMessagesScreen(state, privateMessageActions, communitySafetyActions) { showMessages = false }
         }

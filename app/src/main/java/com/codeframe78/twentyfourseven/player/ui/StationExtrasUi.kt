@@ -1,5 +1,7 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -124,6 +126,7 @@ internal data class StationExtrasActions(
     val onCloseMembers: () -> Unit = {},
     val onRefreshCalendar: () -> Unit = {},
     val onOpenProfileEditor: () -> Unit = {},
+    val onProfileDraftChange: (EditableProfile) -> Unit = {},
     val onSaveProfile: (EditableProfile) -> Unit = {},
     val onCloseProfileEditor: () -> Unit = {},
     /** Moves or removes one of the signed-in member's own favorites. */
@@ -300,7 +303,8 @@ private fun MemberProfileBody(
     canMessage: Boolean,
     onOpenLink: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // A short window or large text must still reach the badges and the favorites button.
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // The card's contact links, as the station lists them: private message, email, website.
         val emailPage = profile.emailPageUrl
         val website = profile.websiteUrl

@@ -326,11 +326,23 @@ internal class NetworkStationExtrasRepository(
         }
     }
 
+    override suspend fun updateProfileDraft(stationId: StationId, profile: EditableProfile) {
+        state(stationId.canonicalized()).update { current ->
+            val edit = current.profileEdit
+            if (edit.status == ProfileEditStatus.Ready || edit.status == ProfileEditStatus.Saved) {
+                current.copy(profileEdit = edit.copy(draft = profile))
+            } else {
+                current
+            }
+        }
+    }
+
     override suspend fun saveProfile(stationId: StationId, profile: EditableProfile) {
         val canonical = stationId.canonicalized()
         val state = state(canonical)
         writeLock(canonical).withLock {
-            val current = state.value.profileEdit
+            // What is being sent stays the draft, so a save that fails keeps it on screen.
+            val current = state.value.profileEdit.copy(draft = profile)
             val form = current.form ?: return
             if (current.status != ProfileEditStatus.Ready && current.status != ProfileEditStatus.Saved) return
             state.update { it.copy(profileEdit = current.copy(status = ProfileEditStatus.Saving, message = null)) }

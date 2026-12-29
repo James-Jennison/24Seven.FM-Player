@@ -11,6 +11,7 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import java.net.URI
+import java.nio.charset.Charset
 
 /** The reviews an album page shows. */
 internal data class AlbumReviewsPage(val reviews: List<AlbumReview>)
@@ -62,11 +63,22 @@ internal class StationCatalogParser {
                 author = links.getOrNull(1)?.text()?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_NAME_CHARACTERS }
                 continue
             }
-            val link = row.select("a[href]").firstOrNull { ALBUM_ID_QUERY.containsMatchIn(it.attr("href")) } ?: continue
-            if (albums.size < MAX_ALBUMS_PER_BATCH) recentlyAddedAlbum(link, origin)?.let(albums::add)
+            if (albums.size >= MAX_ALBUMS_PER_BATCH) continue
+            val link = row.select("a[href]").firstOrNull { ALBUM_ID_QUERY.containsMatchIn(it.attr("href")) }
+            val album = if (link != null) recentlyAddedAlbum(link, origin) else unlinkedAlbum(row)
+            album?.let(albums::add)
         }
         finish()
         return batches.take(MAX_BATCHES)
+    }
+
+    /** An album row the station prints without a link to an album page. */
+    private fun unlinkedAlbum(row: Element): RecentlyAddedAlbum? {
+        if (!row.hasClass("news-recent-album")) return null
+        val cell = row.selectFirst("td")?.clone() ?: return null
+        cell.select(".news-recent-contributor").remove()
+        val title = cell.text().trim().takeIf(String::isNotEmpty) ?: return null
+        return RecentlyAddedAlbum(albumId = null, title = title.take(MAX_LABEL_CHARACTERS), coverUrl = null)
     }
 
     private fun recentlyAddedAlbum(link: Element, origin: String): RecentlyAddedAlbum? {
@@ -125,7 +137,7 @@ internal class StationCatalogParser {
      * The Edit Profile form that saves, with every control it would submit. Controls are read by name, never by
      * the page's table layout.
      */
-    fun parseProfileEditForm(html: String, origin: String): ProfileEditForm? {
+    fun parseProfileEditForm(html: String, origin: String, responseCharset: Charset? = null): ProfileEditForm? {
         val document = Jsoup.parse(html, origin)
         // The page also holds a search form, a birthday form, and avatar forms.
         val form = document.select("form").firstOrNull { it.selectFirst("input[name=op][value=saveuser]") != null }
@@ -157,6 +169,7 @@ internal class StationCatalogParser {
                 hideOnlineStatus = values["user_allow_viewonline"] == "0",
             ),
             flags = flags,
+            charset = formCharset(form, document, responseCharset),
         )
     }
 
@@ -268,7 +281,7 @@ internal class StationCatalogParser {
 
     private companion object {
         const val MAX_BATCHES = 30
-        const val MAX_ALBUMS_PER_BATCH = 100
+        const val MAX_ALBUMS_PER_BATCH = 500
         const val MAX_REVIEWS = 100
         const val MAX_REVIEW_CHARACTERS = 4_000
         const val MAX_FLAGS = 300

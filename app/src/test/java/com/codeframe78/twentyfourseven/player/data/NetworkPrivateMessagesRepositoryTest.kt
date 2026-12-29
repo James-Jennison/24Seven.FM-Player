@@ -1,5 +1,10 @@
 package com.codeframe78.twentyfourseven.player.data
 
+import com.codeframe78.twentyfourseven.player.domain.PrivateMessagesState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import org.junit.Assert.assertTrue
 import com.codeframe78.twentyfourseven.player.domain.PrivateMessage
 import com.codeframe78.twentyfourseven.player.domain.PrivateMessageComposeStatus
 import com.codeframe78.twentyfourseven.player.domain.PrivateMessageFolder
@@ -129,10 +134,141 @@ class NetworkPrivateMessagesRepositoryTest {
         assertNull(repository.observeMessages(station).first().compose)
     }
 
+    @Test
+    fun `what has been typed is held so a rebuilt screen gets it back`() = runTest {
+        val repository = NetworkPrivateMessagesRepository(FakeRemote())
+        repository.beginMessage(station, "Listener")
+
+        repository.updateDraft(station, "Hello", "A long note", reviewing = true)
+
+        val compose = repository.observeMessages(station).first().compose
+        assertEquals("Hello", compose?.subject)
+        assertEquals("A long note", compose?.body)
+        assertEquals(true, compose?.reviewing)
+    }
+
+    @Test
+    fun `a compose screen closed or signed out while loading stays closed`() = runTest {
+        for (leave in listOf<suspend (NetworkPrivateMessagesRepository) -> Unit>(
+            { it.cancelCompose(station) },
+            { it.clear(station) },
+        )) {
+            val gate = CompletableDeferred<Unit>()
+            val remote = FakeRemote(gate = gate)
+            val repository = NetworkPrivateMessagesRepository(remote)
+            val loading = launch { repository.beginMessage(station, "Listener") }
+            runCurrent()
+
+            leave(repository)
+            gate.complete(Unit)
+            loading.join()
+
+            assertNull(repository.observeMessages(station).first().compose)
+            repository.send(station, "Hello", "A short note")
+            assertEquals(0, remote.sent)
+        }
+    }
+
+    @Test
+    fun `a message closed while loading does not come back and is still marked read`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkPrivateMessagesRepository(FakeRemote(gate = gate))
+        repository.refresh(station, PrivateMessageFolder.Inbox, 1)
+        val loading = launch { repository.openMessage(station, "901") }
+        runCurrent()
+
+        repository.closeMessage(station)
+        gate.complete(Unit)
+        loading.join()
+
+        val state = repository.observeMessages(station).first()
+        assertEquals(PrivateMessageOpenStatus.Closed, state.openStatus)
+        assertNull(state.openMessage)
+        assertFalse(state.messages.single().isUnread)
+    }
+
+    @Test
+    fun `nothing that arrives after sign-out is shown`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkPrivateMessagesRepository(FakeRemote(gate = gate))
+        val message = launch { repository.openMessage(station, "901") }
+        runCurrent()
+
+        repository.clear(station)
+        gate.complete(Unit)
+        message.join()
+
+        assertEquals(PrivateMessagesState(station), repository.observeMessages(station).first())
+    }
+
+    @Test
+    fun `an undelivered message keeps its text and can be edited again`() = runTest {
+        val remote = FakeRemote(sendFailure = PrivateMessagesRefusedException())
+        val repository = NetworkPrivateMessagesRepository(remote)
+        repository.beginMessage(station, "Listener")
+        repository.send(station, "Hello", "A short note")
+        assertEquals(PrivateMessageComposeStatus.Failed, repository.observeMessages(station).first().compose?.status)
+        assertEquals("A short note", repository.observeMessages(station).first().compose?.body)
+
+        repository.editAgain(station)
+
+        val compose = repository.observeMessages(station).first().compose
+        assertEquals(PrivateMessageComposeStatus.Ready, compose?.status)
+        assertEquals("Hello", compose?.subject)
+        assertEquals("A short note", compose?.body)
+        repository.send(station, "Hello", "A short note")
+        assertEquals(2, remote.sent)
+    }
+
+    @Test
+    fun `an unconfirmed message cannot be edited and sent again`() = runTest {
+        val remote = FakeRemote(sendFailure = IOException("timeout"))
+        val repository = NetworkPrivateMessagesRepository(remote)
+        repository.beginMessage(station, "Listener")
+        repository.send(station, "Hello", "A short note")
+
+        repository.editAgain(station)
+
+        val compose = repository.observeMessages(station).first().compose
+        assertEquals(PrivateMessageComposeStatus.Unconfirmed, compose?.status)
+        assertEquals("A short note", compose?.body)
+    }
+
+    @Test
+    fun `a long quoted pre-fill leaves room to reply and keeps its tags balanced`() = runTest {
+        val oldest = "o".repeat(3_000)
+        val newer = "n".repeat(3_000)
+        val prefill = "[quote=\"A\"][quote=\"B\"]$oldest[/quote]\n$newer[/quote]\n"
+        val repository = NetworkPrivateMessagesRepository(
+            FakeRemote(form = PrivateMessageForm("Listener", "Re: Hello", prefill, listOf("u" to "57"), "1")),
+        )
+
+        repository.beginMessage(station, "Listener")
+
+        val body = repository.observeMessages(station).first().compose!!.body
+        assertTrue(body.length <= 3_000)
+        assertEquals(2, Regex("\\[quote=").findAll(body).count())
+        assertEquals(2, Regex("\\[/quote]").findAll(body).count())
+        // The newer words are kept in preference to the older ones.
+        assertTrue(body.count { it == 'n' } > body.count { it == 'o' })
+    }
+
+    @Test
+    fun `a pre-fill with very many quotes is still cut to balanced tags`() {
+        val prefill = "[quote]".repeat(400) + "words" + "[/quote]".repeat(400)
+
+        val body = trimQuotedPrefill(prefill)
+
+        assertTrue(body.length <= 3_000)
+        assertEquals(Regex("\\[quote]").findAll(body).count(), Regex("\\[/quote]").findAll(body).count())
+        assertEquals("short", trimQuotedPrefill("short"))
+    }
+
     private class FakeRemote(
         private val folderFailure: Exception? = null,
         private val form: PrivateMessageForm? = PrivateMessageForm("Listener", "Re: Hello", "", listOf("u" to "57", "op" to "sendmsg"), "1"),
         private val sendFailure: Exception? = null,
+        private val gate: CompletableDeferred<Unit>? = null,
     ) : PrivateMessagesRemoteDataSource {
         var sent = 0
         var folderLoads = 0
@@ -150,10 +286,14 @@ class NetworkPrivateMessagesRepositoryTest {
 
         override suspend fun loadMessage(stationId: StationId, folder: PrivateMessageFolder, messageId: String) =
             PrivateMessage(messageId, folder, "Listener", "Member", "October 02, 2026", "Hello", "Body", canReply = true)
+                .also { gate?.await() }
 
         override suspend fun replyForm(stationId: StationId, messageId: String) = form
 
-        override suspend fun messageForm(stationId: StationId, recipient: String) = form
+        override suspend fun messageForm(stationId: StationId, recipient: String): PrivateMessageForm? {
+            gate?.await()
+            return form
+        }
 
         override suspend fun send(
             stationId: StationId,

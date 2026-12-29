@@ -32,12 +32,20 @@ internal class NetworkPrivateMessagesRepository(
     /** The station's own form for the message being written. It is used for one send and then discarded. */
     private val forms = ConcurrentHashMap<StationId, PrivateMessageForm>()
 
+    // A load is applied only when its counter still reads what it did at the start, so a screen the member closed,
+    // or an account signed out, is not brought back by an answer that arrives afterwards.
+    private val openGenerations = ConcurrentHashMap<StationId, Int>()
+    private val composeGenerations = ConcurrentHashMap<StationId, Int>()
+    private val sessionGenerations = ConcurrentHashMap<StationId, Int>()
+
     override fun observeMessages(stationId: StationId): Flow<PrivateMessagesState> =
         state(stationId.canonicalized()).asStateFlow()
 
     override suspend fun refresh(stationId: StationId, folder: PrivateMessageFolder, page: Int) {
         val canonical = stationId.canonicalized()
+        val session = sessionGenerations.current(canonical)
         lock(canonical).withLock {
+            if (session != sessionGenerations.current(canonical)) return
             state(canonical).update { current ->
                 current.copy(
                     status = PrivateMessagesStatus.Loading,
@@ -48,6 +56,7 @@ internal class NetworkPrivateMessagesRepository(
             }
             try {
                 val loaded = remote.loadFolder(canonical, folder, page.coerceAtLeast(1))
+                if (session != sessionGenerations.current(canonical)) return
                 state(canonical).update { current ->
                     current.copy(
                         status = PrivateMessagesStatus.Ready,
@@ -58,11 +67,15 @@ internal class NetworkPrivateMessagesRepository(
                     )
                 }
             } catch (cancellation: CancellationException) {
-                state(canonical).update { it.copy(status = PrivateMessagesStatus.Idle) }
+                if (session == sessionGenerations.current(canonical)) {
+                    state(canonical).update { it.copy(status = PrivateMessagesStatus.Idle) }
+                }
                 throw cancellation
             } catch (_: PrivateMessagesSignInRequiredException) {
+                if (session != sessionGenerations.current(canonical)) return
                 state(canonical).value = PrivateMessagesState(canonical, PrivateMessagesStatus.SignInRequired)
             } catch (_: Exception) {
+                if (session != sessionGenerations.current(canonical)) return
                 state(canonical).update { it.copy(status = PrivateMessagesStatus.Error) }
             }
         }
@@ -75,6 +88,7 @@ internal class NetworkPrivateMessagesRepository(
         val last = unreadChecks[canonical]
         if (last != null && now - last < UNREAD_CHECK_INTERVAL_MILLIS) return
         unreadChecks[canonical] = now
+        val session = sessionGenerations.current(canonical)
         val unread = try {
             remote.loadFolder(canonical, PrivateMessageFolder.Inbox, 1).unreadCount
         } catch (cancellation: CancellationException) {
@@ -84,39 +98,52 @@ internal class NetworkPrivateMessagesRepository(
             // A failed check leaves the last known count; the Private messages section reports real errors.
             null
         }
-        if (unread != null) state(canonical).update { it.copy(unreadCount = unread) }
+        if (unread != null && session == sessionGenerations.current(canonical)) state(canonical).update { it.copy(unreadCount = unread) }
     }
 
     override suspend fun openMessage(stationId: StationId, messageId: String) {
         val canonical = stationId.canonicalized()
+        val session = sessionGenerations.current(canonical)
+        val generation = openGenerations.current(canonical)
         lock(canonical).withLock {
+            fun wanted() = generation == openGenerations.current(canonical)
+            if (!wanted()) return
             val folder = state(canonical).value.folder
             state(canonical).update { it.copy(openStatus = PrivateMessageOpenStatus.Loading, openMessage = null) }
             try {
                 val message = remote.loadMessage(canonical, folder, messageId)
+                if (session != sessionGenerations.current(canonical)) return
                 state(canonical).update { current ->
                     val wasUnread = current.messages.any { it.id == messageId && it.isUnread }
-                    current.copy(
-                        openStatus = PrivateMessageOpenStatus.Ready,
-                        openMessage = message,
-                        // Opening a message marks it read on the station, so the list and the count follow.
+                    // The station marked it read when it was fetched, whether or not it is still being looked at,
+                    // so the list and the count follow.
+                    val read = current.copy(
                         messages = current.messages.map { if (it.id == messageId) it.copy(isUnread = false) else it },
                         unreadCount = current.unreadCount?.let { if (wasUnread) (it - 1).coerceAtLeast(0) else it },
                     )
+                    if (wanted()) {
+                        read.copy(openStatus = PrivateMessageOpenStatus.Ready, openMessage = message)
+                    } else {
+                        read
+                    }
                 }
             } catch (cancellation: CancellationException) {
-                state(canonical).update { it.copy(openStatus = PrivateMessageOpenStatus.Closed) }
+                if (wanted()) state(canonical).update { it.copy(openStatus = PrivateMessageOpenStatus.Closed) }
                 throw cancellation
             } catch (_: PrivateMessagesSignInRequiredException) {
+                if (!wanted()) return
                 state(canonical).value = PrivateMessagesState(canonical, PrivateMessagesStatus.SignInRequired)
             } catch (_: Exception) {
+                if (!wanted()) return
                 state(canonical).update { it.copy(openStatus = PrivateMessageOpenStatus.Error) }
             }
         }
     }
 
     override suspend fun closeMessage(stationId: StationId) {
-        state(stationId.canonicalized()).update {
+        val canonical = stationId.canonicalized()
+        openGenerations.advance(canonical)
+        state(canonical).update {
             it.copy(openStatus = PrivateMessageOpenStatus.Closed, openMessage = null)
         }
     }
@@ -138,13 +165,25 @@ internal class NetworkPrivateMessagesRepository(
         stationId: StationId,
         recipient: String,
         isReply: Boolean,
+        /** The member's own text, kept in place of what the station's form pre-fills. */
+        kept: PrivateMessageCompose? = null,
         load: suspend () -> PrivateMessageForm?,
     ) {
+        val generation = composeGenerations.current(stationId)
         lock(stationId).withLock {
+            fun wanted() = generation == composeGenerations.current(stationId)
+            if (!wanted()) return
             if (state(stationId).value.compose?.status == PrivateMessageComposeStatus.Sending) return
             forms.remove(stationId)
-            val preparing = PrivateMessageCompose(PrivateMessageComposeStatus.Preparing, recipient, isReply = isReply)
+            val preparing = PrivateMessageCompose(
+                status = PrivateMessageComposeStatus.Preparing,
+                recipient = recipient,
+                subject = kept?.subject.orEmpty(),
+                body = kept?.body.orEmpty(),
+                isReply = isReply,
+            )
             state(stationId).update { it.copy(compose = preparing) }
+            var loadedForm: PrivateMessageForm? = null
             val compose = try {
                 val form = load()
                 if (form == null) {
@@ -156,22 +195,52 @@ internal class NetworkPrivateMessagesRepository(
                         },
                     )
                 } else {
-                    forms[stationId] = form
+                    loadedForm = form
                     PrivateMessageCompose(
                         status = PrivateMessageComposeStatus.Ready,
                         recipient = form.recipient,
-                        subject = form.subject.take(MAX_PRIVATE_MESSAGE_SUBJECT_CHARACTERS),
-                        body = form.body.take(MAX_PRIVATE_MESSAGE_BODY_CHARACTERS),
+                        subject = kept?.subject
+                            ?: form.subject.take(MAX_PRIVATE_MESSAGE_SUBJECT_CHARACTERS),
+                        body = kept?.body ?: trimQuotedPrefill(form.body),
                         isReply = isReply,
                     )
                 }
             } catch (cancellation: CancellationException) {
-                state(stationId).update { it.copy(compose = null) }
+                if (wanted()) state(stationId).update { it.copy(compose = null) }
                 throw cancellation
             } catch (_: Exception) {
                 preparing.copy(status = PrivateMessageComposeStatus.Failed)
             }
+            if (!wanted()) return
+            loadedForm?.let { forms[stationId] = it }
             state(stationId).update { it.copy(compose = compose) }
+        }
+    }
+
+    override suspend fun updateDraft(stationId: StationId, subject: String, body: String, reviewing: Boolean) {
+        state(stationId.canonicalized()).update { current ->
+            val compose = current.compose
+            if (compose?.status == PrivateMessageComposeStatus.Ready) {
+                current.copy(compose = compose.copy(subject = subject, body = body, reviewing = reviewing))
+            } else {
+                current
+            }
+        }
+    }
+
+    override suspend fun editAgain(stationId: StationId) {
+        val canonical = stationId.canonicalized()
+        val current = state(canonical).value
+        // Only a message the station certainly did not take may be written again from here.
+        val failed = current.compose
+            ?.takeIf { it.status == PrivateMessageComposeStatus.Failed && it.body.isNotBlank() } ?: return
+        if (failed.isReply) {
+            val message = current.openMessage?.takeIf { it.canReply } ?: return
+            prepare(canonical, failed.recipient, isReply = true, kept = failed) { remote.replyForm(canonical, message.id) }
+        } else {
+            prepare(canonical, failed.recipient, isReply = false, kept = failed) {
+                remote.messageForm(canonical, failed.recipient)
+            }
         }
     }
 
@@ -227,6 +296,7 @@ internal class NetworkPrivateMessagesRepository(
 
     override suspend fun cancelCompose(stationId: StationId) {
         val canonical = stationId.canonicalized()
+        composeGenerations.advance(canonical)
         val previous = state(canonical).getAndUpdate { current ->
             // A message that is on its way keeps its draft, so its result is still reported.
             if (current.compose?.status == PrivateMessageComposeStatus.Sending) current else current.copy(compose = null)
@@ -236,6 +306,9 @@ internal class NetworkPrivateMessagesRepository(
 
     override suspend fun clear(stationId: StationId) {
         val canonical = stationId.canonicalized()
+        sessionGenerations.advance(canonical)
+        openGenerations.advance(canonical)
+        composeGenerations.advance(canonical)
         forms.remove(canonical)
         unreadChecks.remove(canonical)
         state(canonical).value = PrivateMessagesState(canonical)
@@ -250,6 +323,12 @@ internal class NetworkPrivateMessagesRepository(
     }
 
     private fun lock(stationId: StationId) = locks.getOrPut(stationId, ::Mutex)
+
+    private fun ConcurrentHashMap<StationId, Int>.current(stationId: StationId): Int = get(stationId) ?: 0
+
+    private fun ConcurrentHashMap<StationId, Int>.advance(stationId: StationId) {
+        merge(stationId, 1, Int::plus)
+    }
 
     private companion object {
         const val UNREAD_CHECK_INTERVAL_MILLIS = 120_000L

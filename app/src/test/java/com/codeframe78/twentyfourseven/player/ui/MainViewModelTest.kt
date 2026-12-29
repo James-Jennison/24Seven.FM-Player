@@ -1,5 +1,16 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import kotlinx.coroutines.flow.flowOf
+import com.codeframe78.twentyfourseven.player.domain.UnavailableStationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.StationExtrasState
+import com.codeframe78.twentyfourseven.player.domain.StationExtrasRepository
+import com.codeframe78.twentyfourseven.player.domain.OnlineMember
+import com.codeframe78.twentyfourseven.player.domain.MembersStatus
+import com.codeframe78.twentyfourseven.player.domain.MembersState
+import com.codeframe78.twentyfourseven.player.domain.MemberSummary
+import com.codeframe78.twentyfourseven.player.domain.AlbumReviewsStatus
+import com.codeframe78.twentyfourseven.player.domain.AlbumReviewsState
+import com.codeframe78.twentyfourseven.player.domain.AlbumReview
 import com.codeframe78.twentyfourseven.player.data.BootstrapStationRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryStationPreferencesRepository
 import com.codeframe78.twentyfourseven.player.data.InMemoryCommunitySafetyRepository
@@ -1023,6 +1034,86 @@ class MainViewModelTest {
         assertEquals(StationId("afm"), viewModel.uiState.value.selectedStation?.id)
         gate.complete(Unit)
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `reviews and member lists follow blocks and community access, and a request closes them`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        fun member(name: String) = MemberSummary(name, null, null, null, null, null, null, 1, isOnline = false, isVip = false)
+        val extras = FakeExtrasRepository(
+            StationExtrasState(
+                stationId,
+                albumReviews = AlbumReviewsState(
+                    "B000000001",
+                    AlbumReviewsStatus.Ready,
+                    listOf(
+                        AlbumReview("One", "Blocked Listener", null, null, "unsafe review", null),
+                        AlbumReview("Two", "Visible Listener", null, null, "ordinary review", null),
+                    ),
+                ),
+                members = MembersState(
+                    status = MembersStatus.Ready,
+                    online = listOf(
+                        OnlineMember("Blocked Listener", "1", null),
+                        OnlineMember("Blocked Liste...", "1", null, isNameTruncated = true),
+                        OnlineMember("Visible Listener", "2", null),
+                    ),
+                    members = listOf(member("Blocked Listener"), member("Visible Listener")),
+                ),
+            ),
+        )
+        val safety = enabledSafetyRepository()
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            UnavailableAuthRepository(),
+            UnavailableChatRepository(),
+            RecordingSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            safety,
+            extras = extras,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.blockCommunityUser(stationId, "Blocked Listener")
+        advanceUntilIdle()
+
+        val blocked = viewModel.uiState.value.extras!!
+        assertEquals(listOf("Visible Listener"), blocked.albumReviews.reviews.map { it.author })
+        assertEquals(listOf("Visible Listener"), blocked.members.online.map { it.username })
+        assertEquals(listOf("Visible Listener"), blocked.members.members.map { it.username })
+
+        viewModel.confirmSongRequest("")
+        advanceUntilIdle()
+        assertEquals(1, extras.historyCloses)
+        assertEquals(1, extras.memberCloses)
+
+        viewModel.setCommunityContentVisible(false)
+        advanceUntilIdle()
+        val hidden = viewModel.uiState.value.extras!!
+        assertEquals(emptyList<AlbumReview>(), hidden.albumReviews.reviews)
+        assertEquals(emptyList<OnlineMember>(), hidden.members.online)
+        assertEquals(emptyList<MemberSummary>(), hidden.members.members)
+    }
+
+    private class FakeExtrasRepository(
+        private val state: StationExtrasState,
+    ) : StationExtrasRepository by UnavailableStationExtrasRepository {
+        var historyCloses = 0
+        var memberCloses = 0
+
+        override fun observeExtras(stationId: StationId): Flow<StationExtrasState> =
+            flowOf(if (stationId == state.stationId) state else StationExtrasState(stationId))
+
+        override suspend fun closeHistory(stationId: StationId) {
+            historyCloses++
+        }
+
+        override suspend fun closeMembers(stationId: StationId) {
+            memberCloses++
+        }
     }
 
     private class FakeNowPlayingDetails(private val current: NowPlayingState?) : NowPlayingDetailsRepository {

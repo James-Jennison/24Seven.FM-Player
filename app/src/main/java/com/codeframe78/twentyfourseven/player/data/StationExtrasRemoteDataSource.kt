@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.CalendarDay
 import com.codeframe78.twentyfourseven.player.domain.EditableProfile
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
+import com.codeframe78.twentyfourseven.player.domain.OnlineMember
 import com.codeframe78.twentyfourseven.player.domain.PLAYED_HISTORY_BLOCK_HOURS
 import com.codeframe78.twentyfourseven.player.domain.PlayedHistoryEntry
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
@@ -12,6 +13,7 @@ import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -124,7 +126,37 @@ internal class StationExtrasRemoteDataSource(
         }
 
     override suspend fun onlineNow(stationId: StationId): OnlineBlock = withContext(Dispatchers.IO) {
-        communityParser.parseOnlineBlock(pages.get(stationId, HOME_PATH, HOME_LIMIT).body, pages.origin(stationId))
+        val block = communityParser.parseOnlineBlock(
+            pages.get(stationId, HOME_PATH, HOME_LIMIT).body,
+            pages.origin(stationId),
+        )
+        var lookups = 0
+        block.copy(
+            members = block.members.map { member ->
+                if (!member.isNameTruncated || member.memberNumber == null || lookups++ >= MAX_NAME_LOOKUPS) {
+                    member
+                } else {
+                    withFullName(stationId, member)
+                }
+            },
+        )
+    }
+
+    /** The member with the full name their public profile card gives, or as they were when it cannot be read. */
+    private fun withFullName(stationId: StationId, member: OnlineMember): OnlineMember {
+        val card = try {
+            val response = pages.get(stationId, PROFILE_BY_NUMBER_PATH + member.memberNumber, PROFILE_LIMIT)
+            parser.parseProfile(response.body, pages.origin(stationId))
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        } ?: return member
+        val shortened = member.username.removeSuffix(TRUNCATION_MARK)
+        if (card.memberNumber != member.memberNumber || !card.username.startsWith(shortened, ignoreCase = true)) {
+            return member
+        }
+        return member.copy(username = card.username, isNameTruncated = false)
     }
 
     override suspend fun members(stationId: StationId, query: String, sort: MemberListSort, start: Int): MembersPage =
@@ -143,7 +175,7 @@ internal class StationExtrasRemoteDataSource(
         if (!pages.hasSession(stationId)) throw FavoritesAuthenticationRequiredException()
         val origin = pages.origin(stationId)
         val page = membersOnly(stationId) { pages.get(stationId, PROFILE_EDIT_PATH, PROFILE_EDIT_LIMIT) }
-        catalogParser.parseProfileEditForm(page.body, origin) ?: throw signedOutOrUnavailable(page.body, origin, stationId)
+        catalogParser.parseProfileEditForm(page.body, origin, page.declaredCharset) ?: throw signedOutOrUnavailable(page.body, origin, stationId)
     }
 
     override suspend fun saveProfile(stationId: StationId, form: ProfileEditForm, edited: EditableProfile): ProfileEditForm =
@@ -156,7 +188,14 @@ internal class StationExtrasRemoteDataSource(
             }
             val fields = catalogParser.profileFormFields(form, edited)
             membersOnly(stationId) {
-                pages.postForm(stationId, form.actionPath, fields, PROFILE_EDIT_LIMIT, referer = PROFILE_EDIT_PATH)
+                pages.postForm(
+                    stationId,
+                    form.actionPath,
+                    fields,
+                    PROFILE_EDIT_LIMIT,
+                    charset = form.charset,
+                    referer = PROFILE_EDIT_PATH,
+                )
             }
             profileEditForm(stationId)
         }
@@ -189,6 +228,8 @@ internal class StationExtrasRemoteDataSource(
 
     private companion object {
         const val PROFILE_PATH = "/modules/Your_Profile/hoverCardAJAX.php?username="
+        const val PROFILE_BY_NUMBER_PATH = "/modules/Your_Profile/hoverCardAJAX.php?u="
+        const val MAX_NAME_LOOKUPS = 20
         const val HISTORY_PATH = "/modules/Played_History/HistTableAJAX.php"
         const val NEWS_PATH = "/modules.php?name=News"
         const val MEMBER_FAVORITES_PATH = "/modules.php?name=Favorites&user2view="

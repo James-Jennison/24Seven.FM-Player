@@ -12,7 +12,12 @@ import java.nio.charset.StandardCharsets
 /** A station answered with a status other than success, such as 403 for a members-only page. */
 internal class StationHttpException(val status: Int) : IOException("Station returned HTTP $status")
 
-internal data class StationPageResponse(val body: String, val uri: URI)
+internal data class StationPageResponse(
+    val body: String,
+    val uri: URI,
+    /** The character set the response declared, when it declared one. */
+    val declaredCharset: Charset? = null,
+)
 
 internal const val STATION_HTTP_FORBIDDEN = 403
 
@@ -84,7 +89,8 @@ internal class HttpStationPages(
         referer: String?,
     ): StationPageResponse {
         val encoded = fields.joinToString("&") { (name, value) ->
-            "${URLEncoder.encode(name, charset.name())}=${URLEncoder.encode(value, charset.name())}"
+            "${URLEncoder.encode(name, charset.name())}=" +
+                URLEncoder.encode(numericReferences(value, charset), charset.name())
         }
         return request(stationId, path, FormBody(encoded.toByteArray(StandardCharsets.US_ASCII), charset), maxCharacters, referer)
     }
@@ -133,9 +139,10 @@ internal class HttpStationPages(
                     return@repeat
                 }
                 if (status !in 200..299) throw StationHttpException(status)
-                val charset = declaredCharset(connection.contentType, StandardCharsets.UTF_8)
+                val declared = declaredCharsetOrNull(connection.contentType)
+                val charset = asBrowsersDo(declared ?: StandardCharsets.UTF_8)
                 val text = connection.inputStream.bufferedReader(charset).use { it.readBounded(maxCharacters) }
-                return StationPageResponse(text, uri)
+                return StationPageResponse(text, uri, declared)
             } finally {
                 connection.disconnect()
             }
