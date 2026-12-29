@@ -149,7 +149,10 @@ class NetworkFavoriteTracksRepositoryTest {
 
         override suspend fun loadRanked(stationId: StationId, page: Int): RankedFavoritesPage {
             failure?.let { throw it }
-            return RankedFavoritesPage(rankedByPage?.get(page) ?: ranked, nextPage = if (page < rankedPages) page + 1 else null)
+            // A later page lists other tracks, as the station's does.
+            val pageRanked = rankedByPage?.get(page)
+                ?: if (page == 1) ranked else ranked.map { it.copy(songId = it.songId?.let { id -> "$id-$page" }) }
+            return RankedFavoritesPage(pageRanked, nextPage = if (page < rankedPages) page + 1 else null)
         }
 
         var albumSongIds = mapOf<Pair<String, String>, String>()
