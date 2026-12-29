@@ -110,7 +110,8 @@ class StationChatRemoteDataSourceTest {
     fun `an unreadable chat form keeps the session`() = runTest {
         failure { source(home = homePage("<p>maintenance</p>", 1_000)).send(stationId, "hello all") }
 
-        assertEquals(ProtectedSessionValidity.Unknown, sessions.observeValidity(stationId).first())
+        assertEquals(ProtectedSessionValidity.Active, sessions.observeValidity(stationId).first())
+        assertEquals("Listener", sessions.displayName(stationId))
     }
 
     private suspend fun failure(block: suspend () -> Unit): Throwable =
