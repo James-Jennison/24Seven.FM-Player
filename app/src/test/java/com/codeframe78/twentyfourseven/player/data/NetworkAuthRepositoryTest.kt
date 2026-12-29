@@ -282,7 +282,7 @@ class NetworkAuthRepositoryTest {
     fun `verifying a signed-in session asks the station again and reports one it has ended`() = runTest {
         val stationId = StationId("sst")
         val remote = FakeAuthRemoteDataSource(
-            LoginChallenge.Text("https://streamingsoundtracks.com/signin.php", emptyList(), "answer", "2 + 2"),
+            challenge,
             restoredSessions = mapOf(stationId to RestoredAuthSession.SignedIn("Listener")),
         )
         val repository = NetworkAuthRepository(remote)
