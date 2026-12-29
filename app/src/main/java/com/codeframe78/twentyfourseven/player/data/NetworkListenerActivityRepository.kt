@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.ListenerActivityLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ListenerActivityRepository
 import com.codeframe78.twentyfourseven.player.domain.ListenerActivityState
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +23,7 @@ internal class NetworkListenerActivityRepository(
         state(stationId).asStateFlow()
 
     override suspend fun refresh(stationId: StationId): Unit = lock(stationId).withLock {
+        val before = state(stationId).value
         update(stationId) { it.copy(status = ListenerActivityLoadStatus.Loading, errorMessage = null) }
         runCatching { remote.load(stationId) }
             .onSuccess { snapshot ->
@@ -40,6 +42,10 @@ internal class NetworkListenerActivityRepository(
                 }
             }
             .onFailure { failure ->
+                if (failure is CancellationException) {
+                    state(stationId).value = before
+                    throw failure
+                }
                 update(stationId) {
                     it.copy(
                         status = ListenerActivityLoadStatus.Error,

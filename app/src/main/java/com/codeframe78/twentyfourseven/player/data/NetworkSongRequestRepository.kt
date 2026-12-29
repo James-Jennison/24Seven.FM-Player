@@ -14,6 +14,7 @@ import com.codeframe78.twentyfourseven.player.domain.TrackRequestStatus
 import com.codeframe78.twentyfourseven.player.domain.AuthStatus
 import com.codeframe78.twentyfourseven.player.domain.PreparedSongRequest
 import com.codeframe78.twentyfourseven.player.domain.RequestConfirmationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,8 +42,9 @@ internal class NetworkSongRequestRepository(
                 }
                 return@withLock
             }
+            val before = state(stationId).value
             update(stationId) { it.copy(status = SongRequestLoadStatus.Loading, query = normalized, searchField = field, errorMessage = null, notice = null, pendingRequest = null, browseMessage = true, searchTotal = null, nextSearchStart = null) }
-            runCatching { remote.search(stationId, normalized, field) }
+            read(stationId, before) { remote.search(stationId, normalized, field) }
                 .onSuccess { page ->
                     update(stationId) {
                         it.copy(
@@ -72,7 +74,7 @@ internal class NetworkSongRequestRepository(
                 browseMessage = true,
             )
         }
-        runCatching { remote.search(stationId, current.query, current.searchField, start) }
+        read(stationId, current) { remote.search(stationId, current.query, current.searchField, start) }
             .onSuccess { page ->
                 update(stationId) {
                     it.copy(
@@ -93,6 +95,7 @@ internal class NetworkSongRequestRepository(
 
     override suspend fun openSearchResult(stationId: StationId, target: RequestSearchTarget): Unit =
         lock(stationId).withLock {
+            val before = state(stationId).value
             when (target) {
                 is RequestSearchTarget.Album -> {
                     val knownAlbumTitle = state(stationId).value.searchResults
@@ -108,7 +111,7 @@ internal class NetworkSongRequestRepository(
                             browseMessage = true,
                         )
                     }
-                    runCatching { remote.loadAlbum(stationId, target.albumId) }
+                    read(stationId, before) { remote.loadAlbum(stationId, target.albumId) }
                         .onSuccess { album ->
                             update(stationId) {
                                 it.copy(
@@ -145,7 +148,7 @@ internal class NetworkSongRequestRepository(
                             nextSearchStart = null,
                         )
                     }
-                    runCatching { remote.loadArtistAlbums(stationId, target.artistName) }
+                    read(stationId, before) { remote.loadArtistAlbums(stationId, target.artistName) }
                         .onSuccess { results ->
                             update(stationId) {
                                 it.copy(
@@ -167,6 +170,7 @@ internal class NetworkSongRequestRepository(
 
     override suspend fun suggest(stationId: StationId, mode: RequestSuggestionMode): Unit =
         lock(stationId).withLock {
+            val before = state(stationId).value
             update(stationId) {
                 it.copy(
                     status = SongRequestLoadStatus.Loading,
@@ -181,7 +185,7 @@ internal class NetworkSongRequestRepository(
                     nextSearchStart = null,
                 )
             }
-            runCatching { remote.suggest(stationId, mode) }
+            read(stationId, before) { remote.suggest(stationId, mode) }
                 .onSuccess { suggestion ->
                     update(stationId) {
                         it.copy(
@@ -290,6 +294,18 @@ internal class NetworkSongRequestRepository(
                 }
             }
     }
+
+    /**
+     * Like runCatching, but a cancelled read stays cancelled and leaves the screen as it was [before] the read,
+     * with no error.
+     */
+    private inline fun <T> read(stationId: StationId, before: SongRequestState, block: () -> T): Result<T> =
+        runCatching(block).onFailure { failure ->
+            if (failure is CancellationException) {
+                update(stationId) { before.copy(pendingRequest = null, errorMessage = null, notice = null) }
+                throw failure
+            }
+        }
 
     private fun state(stationId: StationId) = states.getOrPut(stationId) { MutableStateFlow(SongRequestState(stationId)) }
 
