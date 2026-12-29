@@ -149,7 +149,8 @@ class PollingChatRepository internal constructor(
         try {
             lock(stationId).withLock {
                 unconfirmedSends -= stationId
-                runCatching { remote.send(stationId, wire) }
+                // Cancelling cannot stop a request under way, so what it did is recorded even when the caller has gone.
+                runCatching { withContext(NonCancellable) { remote.send(stationId, wire) } }
                     .onSuccess { messages ->
                         lastAttempts[stationId] = elapsedRealtimeMillis()
                         failedReads -= stationId

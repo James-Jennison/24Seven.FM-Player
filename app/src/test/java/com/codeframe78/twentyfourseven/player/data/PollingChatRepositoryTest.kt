@@ -8,14 +8,18 @@ import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatMessage
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -401,6 +405,50 @@ class PollingChatRepositoryTest {
         )
     }
 
+    @Test
+    fun `a send that succeeds after the caller is cancelled is still recorded`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeRemote(sendGate = gate, sendDispatcher = StandardTestDispatcher(testScheduler))
+        val repository = repository(remote) { testScheduler.currentTime }
+        val send = launch { repository.sendMessage(stationId, "Hello") }
+        runCurrent()
+
+        send.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        send.join()
+
+        val state = repository.observeCachedChat(stationId).first()
+        assertEquals("Hello", state.lastSent?.text)
+        assertEquals("Hello", state.messages.single().messageText)
+        assertFalse(state.isSending)
+    }
+
+    @Test
+    fun `an unconfirmed send stays locked when its caller is cancelled`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeRemote(
+            sendFailure = ChatSendException.NotConfirmed(),
+            sendGate = gate,
+            sendDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        val repository = repository(remote) { testScheduler.currentTime }
+        val send = launch { repository.sendMessage(stationId, "Hello") }
+        runCurrent()
+
+        send.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        send.join()
+
+        val state = repository.observeCachedChat(stationId).first()
+        assertTrue(state.isAwaitingSendCheck)
+        assertTrue(state.sendErrorMessage != null)
+        assertFalse(state.isSending)
+        repository.sendMessage(stationId, "Hello")
+        assertEquals(1, remote.sendCalls)
+    }
+
     private fun repository(remote: ChatRemoteDataSource, now: () -> Long) = PollingChatRepository(
         remote = remote,
         elapsedRealtimeMillis = now,
@@ -410,6 +458,9 @@ class PollingChatRepositoryTest {
         private val fetchGate: CompletableDeferred<Unit>? = null,
         var catalogFails: Boolean = false,
         private val sendFailure: Exception? = null,
+        private val sendGate: CompletableDeferred<Unit>? = null,
+        /** The real source reads on another dispatcher, so a cancelled caller loses what it returns. */
+        private val sendDispatcher: CoroutineDispatcher? = null,
     ) : ChatRemoteDataSource {
         var fetchFails = false
         var messages: List<ChatMessage> = emptyList()
@@ -434,6 +485,13 @@ class PollingChatRepositoryTest {
         override suspend fun send(stationId: StationId, message: String): List<ChatMessage> {
             sendCalls++
             sentMessages += message
+            val dispatcher = sendDispatcher
+            if (dispatcher == null) {
+                sendGate?.await()
+            } else {
+                // A blocking request goes on to its end however the caller is cancelled.
+                withContext(dispatcher) { withContext(NonCancellable) { sendGate?.await() } }
+            }
             sendFailure?.let { throw it }
             return listOf(ChatMessage("Listener", message))
         }
