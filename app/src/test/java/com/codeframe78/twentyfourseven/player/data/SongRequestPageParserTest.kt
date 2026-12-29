@@ -38,11 +38,11 @@ class SongRequestPageParserTest {
         val results = parser.parseSearch(
             """
                 <table><tr>
-                  <td>Album: # A B C Artist: # A B C</td>
                   <td><table>
                     <tr><th>Artist</th><th>Genre</th></tr>
                     <tr><td><a href="/modules.php?name=Requests&amp;postartistsearch=true&amp;artist=Example+Composer">Example Composer</a></td><td>Score</td></tr>
                   </table></td>
+                  <td>Album: # A B C Artist: # A B C</td>
                 </tr></table>
             """.trimIndent(),
             origin,
