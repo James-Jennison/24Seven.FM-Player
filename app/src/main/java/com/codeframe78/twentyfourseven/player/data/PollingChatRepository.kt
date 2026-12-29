@@ -149,18 +149,23 @@ class PollingChatRepository internal constructor(
         try {
             lock(stationId).withLock {
                 unconfirmedSends -= stationId
-                runCatching { remote.send(stationId, wire) }
+                // Cancelling cannot stop a request under way, so what it did is recorded even when the caller has gone.
+                runCatching { withContext(NonCancellable) { remote.send(stationId, wire) } }
                     .onSuccess { messages ->
                         lastAttempts[stationId] = elapsedRealtimeMillis()
                         failedReads -= stationId
+                        val forgotten = forgottenSends[stationId] != generation
                         state.update {
-                            ChatState(
-                                stationId,
-                                ChatLoadStatus.Ready,
-                                messages,
-                                emoticons = it.emoticons,
+                            it.copy(
+                                status = ChatLoadStatus.Ready,
+                                messages = messages,
+                                errorMessage = null,
+                                isSending = false,
+                                sendErrorMessage = null,
+                                refreshNotice = null,
+                                isAwaitingSendCheck = false,
                                 lastUpdatedAtEpochMillis = wallClockMillis(),
-                                lastSent = it.nextSent(value),
+                                lastSent = if (forgotten) it.lastSent else it.nextSent(value),
                             )
                         }
                     }

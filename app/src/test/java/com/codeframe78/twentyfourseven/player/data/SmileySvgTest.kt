@@ -39,6 +39,16 @@ class SmileySvgTest {
     }
 
     @Test
+    fun `a style sheet in a CDATA section is read once`() {
+        val source = """<svg viewBox="0 0 16 16"><style><![CDATA[.a{fill:red}]]></style><rect class="a"/></svg>"""
+
+        val prepared = requireNotNull(SmileySvg.prepare(source, null))
+
+        assertEquals(".a{fill:red}", prepared.css)
+        assertEquals(".a{fill:red}", prepared.document.getElementsByTag("style").single().wholeText())
+    }
+
+    @Test
     fun `different faces give different pictures`() {
         assertNotEquals(SmileySvg.still(file("vector-v4.svg"), "dead"), SmileySvg.still(file("vector-v4.svg"), "cool"))
     }

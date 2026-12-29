@@ -18,10 +18,10 @@ internal fun asBrowsersDo(charset: Charset): Charset =
 internal fun formCharset(form: Element?, document: Document, responseCharset: Charset?): Charset {
     fun named(name: String?): Charset? =
         name?.trim()?.takeIf(String::isNotEmpty)?.let { runCatching { Charset.forName(it) }.getOrNull() }
-    val accepted = named(form?.attr("accept-charset")?.split(' ', ',')?.firstOrNull())
+    val accepted = form?.attr("accept-charset")?.split(' ', ',')?.firstNotNullOfOrNull(::named)
     val meta = document.selectFirst("meta[charset]")?.attr("charset")?.let(::named)
         ?: document.selectFirst("meta[http-equiv=content-type]")?.attr("content")
-            ?.let { named(it.substringAfter("charset=", "").substringBefore(';')) }
+            ?.let(::declaredCharsetOrNull)
     return asBrowsersDo(accepted ?: responseCharset ?: meta ?: StandardCharsets.UTF_8)
 }
 
