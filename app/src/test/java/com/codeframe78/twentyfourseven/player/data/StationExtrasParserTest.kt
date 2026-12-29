@@ -180,7 +180,6 @@ class StationExtrasParserTest {
         assertEquals(2, story.coverUrls.size)
     }
 
-
     @Test
     fun `a story listing a hundred and twenty albums is kept to the last one`() {
         val albums = (1..120).joinToString("") { "<li>Composer of a fairly long name - 2026 - Album title number $it (Original Score)</li>" }
@@ -235,3 +234,4 @@ internal object StationExtrasFixtures {
         Thanks to our contributors.</div></div></div></article>
         </div></body></html>
     """.trimIndent()
+}
