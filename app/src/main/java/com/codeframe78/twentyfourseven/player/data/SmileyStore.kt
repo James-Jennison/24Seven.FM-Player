@@ -4,9 +4,27 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** A moving smiley already drawn: its pictures and the order and length they are shown in. Empty when it is still. */
+internal class SmileyAnimation<T>(val pictures: List<T>, val steps: List<SmileyStep>) {
+    private val loop = steps.sumOf { it.millis.toLong() }
+
+    val moves: Boolean get() = loop > 0 && pictures.size > 1
+
+    /** The picture showing [time] milliseconds into an endless loop, and how long it still has. */
+    fun at(time: Long): Pair<T, Long> {
+        var rest = time.mod(loop)
+        for (step in steps) {
+            if (rest < step.millis) return pictures[step.picture] to step.millis - rest
+            rest -= step.millis
+        }
+        error("Loop length covers every step")
+    }
+}
 
 /**
  * Draws the stations' SVG smileys and remembers them. One sprite file holds every face, so its text is read once per
@@ -17,6 +35,7 @@ internal class SmileyStore<T : Any>(
     private val render: (svg: String, width: Int, height: Int) -> T,
     private val sizeOf: (T) -> Int,
     maxPictureBytes: Int = 8 * 1024 * 1024,
+    maxAnimationBytes: Int = 16 * 1024 * 1024,
     maxSourceCharacters: Int = 2 * 1024 * 1024,
     private val readContext: CoroutineContext = Dispatchers.IO,
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -26,7 +45,12 @@ internal class SmileyStore<T : Any>(
 
     private val sources = BoundedCache<String, String>(maxSourceCharacters) { it.length }
     private val pictures = BoundedCache<Key, T>(maxPictureBytes, sizeOf)
-    private val sourceLocks = mutableMapOf<String, Mutex>()
+    // A still smiley costs 1, so that it is not worked out again each time it comes into view.
+    private val animations = BoundedCache<Key, SmileyAnimation<T>>(maxAnimationBytes) { animation ->
+        maxOf(1, animation.pictures.sumOf(sizeOf))
+    }
+    // One reader or drawer at a time for the same thing, so ten copies of one smiley are worked out once.
+    private val locks = mutableMapOf<Any, Mutex>()
 
     /** An already drawn picture, so a line scrolling back into view does not blink. */
     fun cached(url: String, width: Int, height: Int): T? = pictures[Key(url, width, height)]
@@ -43,13 +67,35 @@ internal class SmileyStore<T : Any>(
         }?.also { pictures[key] = it }
     }
 
+    /** The movement of the smiley at [url], or null when it has none or it cannot be worked out. */
+    suspend fun animation(url: String, width: Int, height: Int): SmileyAnimation<T>? {
+        val key = Key(url, width, height)
+        animations[key]?.let { return it.takeIf { animation -> animation.moves } }
+        return orNull {
+            val source = source(url.substringBefore('#'))
+            lock(key).withLock {
+                animations[key] ?: withContext(renderContext) {
+                    val frames = SmileyMotion.frames(source, url.substringAfter('#', ""))
+                    SmileyAnimation(
+                        pictures = frames?.pictures.orEmpty().map {
+                            ensureActive()
+                            render(it, width, height)
+                        },
+                        steps = frames?.steps.orEmpty(),
+                    )
+                }.also { animations[key] = it }
+            }
+        }?.takeIf { it.moves }
+    }
+
     private suspend fun source(address: String): String {
         sources[address]?.let { return it }
-        val lock = synchronized(sourceLocks) { sourceLocks.getOrPut(address) { Mutex() } }
-        return lock.withLock {
+        return lock(address).withLock {
             sources[address] ?: withContext(readContext) { read(address) }.also { sources[address] = it }
         }
     }
+
+    private fun lock(key: Any): Mutex = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
 
     private inline fun <R> orNull(block: () -> R): R? = try {
         block()

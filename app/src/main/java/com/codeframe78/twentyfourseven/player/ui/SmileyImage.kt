@@ -1,7 +1,9 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -20,10 +22,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.caverock.androidsvg.SVG
 import com.codeframe78.twentyfourseven.player.data.SmileyStore
 import com.codeframe78.twentyfourseven.player.data.SmileySvgSource
+import kotlinx.coroutines.delay
 
 /** Draws one prepared SVG with AndroidSVG, which the platform's image decoders cannot do. */
 internal fun renderSmileySvg(svg: String, width: Int, height: Int): ImageBitmap {
@@ -46,12 +52,23 @@ internal val LocalSmileyStore = staticCompositionLocalOf<SmileyStore<ImageBitmap
 
 private const val MAX_SMILEY_PIXELS = 192
 
+/** Moving smileys keep many pictures, so each is drawn smaller than a still one may be. */
+private const val MAX_MOVING_PIXELS = 80
+
 internal fun isSvgAddress(url: String): Boolean =
     url.substringBefore('#').substringBefore('?').endsWith(".svg", ignoreCase = true)
+
+private fun IntSize.within(limit: Int): IntSize {
+    val scale = minOf(1f, limit.toFloat() / maxOf(width, height, 1))
+    return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+}
 
 /**
  * One station smiley picture. The stations' SVG files go through [SmileyStore]; their GIF, WebP and icon files
  * through Coil. [onError] reports a picture that cannot be shown, so the caller can show the text code instead.
+ *
+ * A moving SVG smiley shows its still picture first and then moves, only while the app is on screen and the system's
+ * animations are on.
  */
 @Composable
 internal fun SmileyImage(
@@ -74,18 +91,37 @@ internal fun SmileyImage(
     var size by remember(url) { mutableStateOf(IntSize.Zero) }
     var picture by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     val reportError by rememberUpdatedState(onError)
-    LaunchedEffect(url, size, store) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(url, size, store, lifecycle) {
         if (size == IntSize.Zero) return@LaunchedEffect
-        picture = store.cached(url, size.width, size.height) ?: store.still(url, size.width, size.height)
-        if (picture == null) reportError()
+        val still = store.cached(url, size.width, size.height) ?: store.still(url, size.width, size.height)
+        picture = still
+        if (still == null) {
+            reportError()
+            return@LaunchedEffect
+        }
+        // Restarted each time the app comes back, which also picks up a changed animation setting.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val moving = size.within(MAX_MOVING_PIXELS)
+            val animation = if (ValueAnimator.areAnimatorsEnabled()) {
+                store.animation(url, moving.width, moving.height)
+            } else {
+                null
+            }
+            if (animation == null) {
+                picture = still
+                return@repeatOnLifecycle
+            }
+            while (true) {
+                // One clock for all, so the same smiley moves in step wherever it appears.
+                val (frame, remaining) = animation.at(SystemClock.uptimeMillis())
+                picture = frame
+                delay(remaining)
+            }
+        }
     }
     val sized = modifier.onSizeChanged {
-        val scale = minOf(1f, MAX_SMILEY_PIXELS.toFloat() / maxOf(it.width, it.height, 1))
-        size = if (it.width > 0 && it.height > 0) {
-            IntSize((it.width * scale).toInt().coerceAtLeast(1), (it.height * scale).toInt().coerceAtLeast(1))
-        } else {
-            IntSize.Zero
-        }
+        size = if (it.width > 0 && it.height > 0) it.within(MAX_SMILEY_PIXELS) else IntSize.Zero
     }
     val shown = picture
     if (shown != null) {

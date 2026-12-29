@@ -63,6 +63,17 @@ class SmileyRenderingTest {
     }
 
     @Test
+    fun movingSmileysDrawDifferentPictures() {
+        listOf("vector-v4.svg#laugh", "rounded-v2.svg#yes", "extras-teeth.svg", "extras-woohoo.svg").forEach { address ->
+            val animation = runBlocking { store.animation("https://station.test/$address", 64, 64) }
+            requireNotNull(animation) { address }
+            val first = animation.pictures[0].asAndroidBitmap()
+            assertTrue(address, animation.pictures.drop(1).any { !it.asAndroidBitmap().sameAs(first) })
+            animation.pictures.forEach { assertTrue(address, visiblePixels(it) > 200) }
+        }
+    }
+
+    @Test
     fun stationIconSmileysDecode() {
         val icon = assets.open("smilies/station-icon.ico").use(BitmapFactory::decodeStream)
         assertNotNull(icon)
