@@ -96,7 +96,7 @@ class RadioPlaybackService : MediaLibraryService() {
                 recovery.phase == RecoveryPhase.Reconnecting || recovery.phase == RecoveryPhase.WaitingForNetwork
             },
             isStopped = { recovery.isStopped },
-            onStop = { recovery.onStopped() },
+            onStop = ::onLocalPlaybackStopped,
         )
     }
     private lateinit var recovery: LiveStreamRecovery
@@ -140,13 +140,14 @@ class RadioPlaybackService : MediaLibraryService() {
         private var lastPlaybackState = Player.STATE_IDLE
 
         override fun onPlayerError(error: PlaybackException) {
-            if (player.hasNextMediaItem()) {
+            recovery.onStreamError(
+                recoverable = isRecoverableStreamError(error.errorCode),
+                hasFallback = player.hasNextMediaItem(),
+            ) {
                 // A fallback stream is switched to without starting audio the listener has paused.
                 player.seekToNextMediaItem()
                 player.prepare()
-                return
             }
-            recovery.onStreamFailure(isRecoverableStreamError(error.errorCode))
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -188,7 +189,7 @@ class RadioPlaybackService : MediaLibraryService() {
                 if (shouldReapplyNowPlaying(reason)) liveTrack.reapply()
                 return
             }
-            if (activeMediaId != null) recovery.onStationChanged()
+            if (isStationChange(activeMediaId, incomingMediaId)) recovery.onStationChanged()
             liveTrack.clear()
             activeMediaId = incomingMediaId
             nowPlayingPublisher.clear(mediaItem?.stationId())
@@ -313,7 +314,7 @@ class RadioPlaybackService : MediaLibraryService() {
                     Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 } else {
                     // The audio continues on the Cast device, so an active sleep timer keeps running.
-                    recovery.onStopped()
+                    onLocalPlaybackStopped()
                     player.stop()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -500,9 +501,16 @@ class RadioPlaybackService : MediaLibraryService() {
         sleepTimerJob = null
         clearPersistedSleepTimer()
         publishSleepTimer(null, 0L)
-        recovery.onStopped()
+        onLocalPlaybackStopped()
         player.stop()
         mediaSession.broadcastCustomCommand(SleepTimerSessionContract.expiredCommand, Bundle.EMPTY)
+    }
+
+    /** The stopped stream's track is no longer on air here, so nothing more is read or shown for it. */
+    private fun onLocalPlaybackStopped() {
+        recovery.onStopped()
+        liveTrack.clear()
+        upNextJob?.cancel()
     }
 
     private fun clearPersistedSleepTimer() {
@@ -655,6 +663,10 @@ internal fun String.normalizeIcyArtistSortArticle(): String {
 
 internal fun shouldClearNowPlaying(activeMediaId: String?, incomingMediaId: String?): Boolean =
     activeMediaId == null || incomingMediaId == null || activeMediaId != incomingMediaId
+
+/** A station's fallback streams are the same station, so moving between them leaves a retry running. */
+internal fun isStationChange(activeMediaId: String?, incomingMediaId: String?): Boolean =
+    activeMediaId != null && activeMediaId.substringBefore(':') != incomingMediaId?.substringBefore(':')
 
 /** A reloaded playlist holds fresh items, which have lost the track on air. */
 internal fun shouldReapplyNowPlaying(transitionReason: Int): Boolean =

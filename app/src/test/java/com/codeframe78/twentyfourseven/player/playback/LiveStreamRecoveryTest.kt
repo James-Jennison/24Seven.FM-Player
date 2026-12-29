@@ -366,6 +366,36 @@ class LiveStreamRecoveryTest {
     }
 
     @Test
+    fun `a fallback stream is opened at once outside a call`() {
+        val harness = Harness()
+        var fallbacks = 0
+
+        harness.recovery.onStreamError(recoverable = false, hasFallback = true) { fallbacks++ }
+
+        assertEquals(1, fallbacks)
+        assertEquals(0, harness.pending)
+    }
+
+    @Test
+    fun `a fallback stream is not opened during a call, and the station is reopened after it`() {
+        listOf(true, false).forEach { recoverable ->
+            val harness = Harness()
+            harness.callActive = true
+            var fallbacks = 0
+
+            harness.isIdle = true
+            harness.recovery.onStreamError(recoverable, hasFallback = true) { fallbacks++ }
+            harness.runNext()
+            assertEquals(0, fallbacks)
+            assertEquals(0, harness.reconnects)
+
+            harness.callActive = false
+            harness.runNext()
+            assertEquals(1, harness.reconnects)
+        }
+    }
+
+    @Test
     fun `the stream is opened once when it dropped during a call`() {
         val harness = Harness()
         harness.isIdle = false
