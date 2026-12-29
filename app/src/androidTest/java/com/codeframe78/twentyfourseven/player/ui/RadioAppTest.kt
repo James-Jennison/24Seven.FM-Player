@@ -2106,11 +2106,14 @@ class RadioAppTest {
         var width by mutableStateOf(400.dp)
         var height by mutableStateOf(800.dp)
         var destination by mutableStateOf(MainDestination.Favorites)
+        val favoritesStation = station.copy(capabilities = StationCapabilities(supportsFavorites = true))
         composeRule.setContent {
             MaterialTheme {
                 Box(Modifier.requiredSize(width, height)) {
                     RadioApp(
                         state = sampleState().copy(
+                            stations = listOf(favoritesStation),
+                            selectedStation = favoritesStation,
                             destination = destination,
                             auth = AuthState(station.id, AuthStatus.SignedIn, "Listener"),
                             favorites = FavoriteTracksState(
