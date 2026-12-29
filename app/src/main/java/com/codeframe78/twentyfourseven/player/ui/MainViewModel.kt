@@ -578,6 +578,7 @@ class MainViewModel(
                                         requests.clear(station.id)
                                         trackActions.clear(station.id)
                                         privateMessages.clear(station.id)
+                                        extras.clearSignedInState(station.id)
                                     }
                                 }
                         }
@@ -792,6 +793,7 @@ class MainViewModel(
         requests.clear(stationId)
         trackActions.clear(stationId)
         privateMessages.clear(stationId)
+        extras.clearSignedInState(stationId)
     }
 
     /** Keeps the unread badge current. The repository limits how often the station is actually asked. */

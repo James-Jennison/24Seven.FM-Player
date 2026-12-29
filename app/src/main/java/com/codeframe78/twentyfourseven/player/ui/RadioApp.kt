@@ -487,36 +487,42 @@ private fun AppShell(
                 }
             },
             bottomBar = {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
-                }
-                if (!usesRail && !isCoverDisplay) {
-                    NavigationBar(Modifier.testTag("phone_navigation_bar")) {
-                        val unreadMessages = state.privateMessages?.unreadCount ?: 0
-                        val accent = stationPalette(state.selectedStation?.id).themedAccent()
-                        navigationItems.forEach { item ->
-                            NavigationBarItem(
-                                selected = state.destination == item.destination,
-                                onClick = { onSelectDestination(item.destination) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                    selectedTextColor = accent,
-                                    indicatorColor = accent.copy(alpha = 0.22f),
-                                ),
-                                icon = { NavigationItemIcon(item, unreadMessages) },
-                                label = if (showNavigationLabels) {
-                                    {
-                                        Text(
-                                            item.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
-                            )
+                val showMiniPlayer = state.destination != MainDestination.Player
+                val showNavigationBar = !usesRail && !isCoverDisplay
+                // Scaffold places everything in this slot at the same spot, so the two bars need a column of their
+                // own. With neither, the slot stays empty, as Scaffold expects for a screen without a bottom bar.
+                if (showMiniPlayer || showNavigationBar) Column {
+                    if (showMiniPlayer) {
+                        PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
+                    }
+                    if (showNavigationBar) {
+                        NavigationBar(Modifier.testTag("phone_navigation_bar")) {
+                            val unreadMessages = state.privateMessages?.unreadCount ?: 0
+                            val accent = stationPalette(state.selectedStation?.id).themedAccent()
+                            navigationItems.forEach { item ->
+                                NavigationBarItem(
+                                    selected = state.destination == item.destination,
+                                    onClick = { onSelectDestination(item.destination) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                        selectedTextColor = accent,
+                                        indicatorColor = accent.copy(alpha = 0.22f),
+                                    ),
+                                    icon = { NavigationItemIcon(item, unreadMessages) },
+                                    label = if (showNavigationLabels) {
+                                        {
+                                            Text(
+                                                item.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
+                                )
+                            }
                         }
                     }
                 }
