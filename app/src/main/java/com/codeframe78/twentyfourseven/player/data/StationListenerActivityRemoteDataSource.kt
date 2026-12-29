@@ -35,10 +35,10 @@ internal class StationListenerActivityRemoteDataSource(
     private val parser: ListenerActivityPageParser = ListenerActivityPageParser(),
     private val profileParser: StationExtrasParser = StationExtrasParser(),
     private val sessions: StationAuthSessionCoordinator = StationAuthSessionCoordinator(sessionStore),
+    private val sessionEvidence: AuthLoginResultParser = AuthLoginResultParser(),
     private val connectionFactory: (URI) -> HttpURLConnection = {
         it.toURL().openConnection() as HttpURLConnection
     },
-    private val sessionEvidence: AuthLoginResultParser = AuthLoginResultParser(),
 ) : ListenerActivityRemoteDataSource {
     override suspend fun load(stationId: StationId): ListenerActivitySnapshot = withContext(Dispatchers.IO) {
         try {
