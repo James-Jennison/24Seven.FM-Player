@@ -12,6 +12,7 @@ import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedBatch
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StationNewsStory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.IOException
@@ -131,24 +132,34 @@ internal class StationExtrasRemoteDataSource(
             pages.origin(stationId),
         )
         var lookups = 0
+        var unanswered = 0
         block.copy(
             members = block.members.map { member ->
-                if (!member.isNameTruncated || member.memberNumber == null || lookups++ >= MAX_NAME_LOOKUPS) {
+                if (!member.isNameTruncated || member.memberNumber == null || unanswered >= MAX_UNANSWERED_LOOKUPS ||
+                    lookups++ >= MAX_NAME_LOOKUPS
+                ) {
                     member
                 } else {
-                    withFullName(stationId, member)
+                    // A caller that has gone away asks the station for nothing more.
+                    ensureActive()
+                    try {
+                        withFullName(stationId, member)
+                    } catch (failure: IOException) {
+                        // A card the station refuses is that member's alone. A station that is not answering would
+                        // hold the member list for a timeout per name.
+                        if (failure !is StationHttpException || failure.status >= 500) unanswered++
+                        member
+                    }
                 }
             },
         )
     }
 
-    /** The member with the full name their public profile card gives, or as they were when it cannot be read. */
+    /** The member with the full name their public profile card gives, or as they were when the card does not give it. */
     private fun withFullName(stationId: StationId, member: OnlineMember): OnlineMember {
         val card = try {
             val response = pages.get(stationId, PROFILE_BY_NUMBER_PATH + member.memberNumber, PROFILE_LIMIT)
             parser.parseProfile(response.body, pages.origin(stationId))
-        } catch (_: IOException) {
-            null
         } catch (_: JSONException) {
             null
         } ?: return member
@@ -230,6 +241,7 @@ internal class StationExtrasRemoteDataSource(
         const val PROFILE_PATH = "/modules/Your_Profile/hoverCardAJAX.php?username="
         const val PROFILE_BY_NUMBER_PATH = "/modules/Your_Profile/hoverCardAJAX.php?u="
         const val MAX_NAME_LOOKUPS = 20
+        const val MAX_UNANSWERED_LOOKUPS = 2
         const val HISTORY_PATH = "/modules/Played_History/HistTableAJAX.php"
         const val NEWS_PATH = "/modules.php?name=News"
         const val MEMBER_FAVORITES_PATH = "/modules.php?name=Favorites&user2view="

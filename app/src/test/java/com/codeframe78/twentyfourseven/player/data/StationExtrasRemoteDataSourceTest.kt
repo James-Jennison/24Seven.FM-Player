@@ -1,6 +1,9 @@
 package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.time.LocalDate
 
 class StationExtrasRemoteDataSourceTest {
@@ -50,6 +54,38 @@ class StationExtrasRemoteDataSourceTest {
         // A name that cannot be read in full stays marked, so nothing is opened or addressed with it.
         assertEquals("AnotherLongNam...", members[1].username)
         assertTrue(members[1].isNameTruncated)
+    }
+
+    @Test
+    fun `a cancelled online list reads no further profile cards`() = runTest {
+        lateinit var reading: Job
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/") return@FakeStationPages shortenedOnlineNames(5)
+            reading.cancel()
+            throw StationHttpException(404)
+        }
+        reading = launch(start = CoroutineStart.LAZY) { StationExtrasRemoteDataSource(pages).onlineNow(station) }
+
+        reading.join()
+
+        assertEquals(2, pages.requests.size)
+    }
+
+    @Test
+    fun `profile cards that stop answering are not asked for one after another`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            if (path == "/") shortenedOnlineNames(20) else throw SocketTimeoutException()
+        }
+
+        val members = StationExtrasRemoteDataSource(pages).onlineNow(station).members
+
+        assertEquals(3, pages.requests.size)
+        assertEquals(20, members.size)
+        assertTrue(members.all { it.isNameTruncated })
+    }
+
+    private fun shortenedOnlineNames(count: Int) = "<b><u>Online Now:</u></b><br>" + (1..count).joinToString("") {
+        "<a href='/modules.php?name=Forums&file=profile&mode=viewprofile&u=$it'><font class='nick'>LongName$it...</font></a><br>"
     }
 
     @Test
