@@ -64,6 +64,19 @@ internal class LiveStreamRecovery(
     private var suppressedSince: Long? = null
     private var callHeldSince: Long? = null
 
+    /**
+     * The stream raised an error. The station's next stream is tried at once, if it has one, except during a call:
+     * opening it then is refused audio focus and leaves it paused. The station is instead retried from its first
+     * stream once the call is over, even after an error that stream would not otherwise be retried for.
+     */
+    fun onStreamError(recoverable: Boolean, hasFallback: Boolean, openFallback: () -> Unit) {
+        if (hasFallback && !isCallActive()) {
+            openFallback()
+            return
+        }
+        onStreamFailure(recoverable || hasFallback)
+    }
+
     /** The stream ended or raised an error. A live stream has no end, so an end is a dropped connection. */
     fun onStreamFailure(recoverable: Boolean) {
         noteStablePlayback()

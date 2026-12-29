@@ -140,13 +140,14 @@ class RadioPlaybackService : MediaLibraryService() {
         private var lastPlaybackState = Player.STATE_IDLE
 
         override fun onPlayerError(error: PlaybackException) {
-            if (player.hasNextMediaItem()) {
+            recovery.onStreamError(
+                recoverable = isRecoverableStreamError(error.errorCode),
+                hasFallback = player.hasNextMediaItem(),
+            ) {
                 // A fallback stream is switched to without starting audio the listener has paused.
                 player.seekToNextMediaItem()
                 player.prepare()
-                return
             }
-            recovery.onStreamFailure(isRecoverableStreamError(error.errorCode))
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
