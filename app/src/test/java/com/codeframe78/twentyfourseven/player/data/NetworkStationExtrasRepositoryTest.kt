@@ -15,10 +15,12 @@ import com.codeframe78.twentyfourseven.player.domain.MemberSummary
 import com.codeframe78.twentyfourseven.player.domain.MembersStatus
 import com.codeframe78.twentyfourseven.player.domain.OnlineMember
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditForm
+import com.codeframe78.twentyfourseven.player.domain.ProfileEditState
 import com.codeframe78.twentyfourseven.player.domain.ProfileEditStatus
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedAlbum
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedBatch
 import com.codeframe78.twentyfourseven.player.domain.RecentlyAddedStatus
+import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesState
 import com.codeframe78.twentyfourseven.player.domain.MemberFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
 import com.codeframe78.twentyfourseven.player.domain.MemberProfileStatus
@@ -335,6 +337,37 @@ class NetworkStationExtrasRepositoryTest {
         with(repository.observeExtras(station).first()) {
             assertEquals(ProfileEditStatus.Closed, profileEdit.status)
             assertNull(profileEdit.form)
+            assertEquals(MemberFavoritesStatus.Closed, memberFavorites.status)
+        }
+    }
+
+    @Test
+    fun `a session the station ended asks for sign-in again even when a save in flight answers afterwards`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkStationExtrasRepository(FakeRemote(saveGate = gate))
+        repository.openMemberFavorites(station, "Listener", "4821")
+        repository.openProfileEditor(station)
+        val saving = launch { repository.saveProfile(station, EditableProfile(realName = "Pat L.")) }
+        runCurrent()
+
+        repository.expireSignedInState(station)
+        gate.complete(Unit)
+        saving.join()
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditState(ProfileEditStatus.SignInRequired), profileEdit)
+            assertEquals(MemberFavoritesState(MemberFavoritesStatus.SignInRequired, "Listener"), memberFavorites)
+        }
+    }
+
+    @Test
+    fun `a session that ends with nothing open opens nothing`() = runTest {
+        val repository = NetworkStationExtrasRepository(FakeRemote())
+
+        repository.expireSignedInState(station)
+
+        with(repository.observeExtras(station).first()) {
+            assertEquals(ProfileEditStatus.Closed, profileEdit.status)
             assertEquals(MemberFavoritesStatus.Closed, memberFavorites.status)
         }
     }

@@ -173,6 +173,9 @@ interface StationExtrasRepository {
 
     /** Drops what was read with a station session that has ended, a save in flight included. */
     suspend fun clearSignedInState(stationId: StationId)
+
+    /** The station ended the session: what is open drops what it read and asks the member to sign in again. */
+    suspend fun expireSignedInState(stationId: StationId)
 }
 
 object UnavailableStationExtrasRepository : StationExtrasRepository {
@@ -198,4 +201,5 @@ object UnavailableStationExtrasRepository : StationExtrasRepository {
     override suspend fun saveProfile(stationId: StationId, profile: EditableProfile) = Unit
     override suspend fun closeProfileEditor(stationId: StationId) = Unit
     override suspend fun clearSignedInState(stationId: StationId) = Unit
+    override suspend fun expireSignedInState(stationId: StationId) = Unit
 }

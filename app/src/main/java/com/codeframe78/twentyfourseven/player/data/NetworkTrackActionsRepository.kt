@@ -98,7 +98,12 @@ internal class NetworkTrackActionsRepository(
             val current = state(canonical).value.rating
             val albumId = current.albumId ?: return
             if (current.status != AlbumRatingStatus.Ready || current.options.none { it.value == value }) return
-            state(canonical).update { it.copy(rating = current.copy(status = AlbumRatingStatus.Submitting)) }
+            val submitting = current.copy(status = AlbumRatingStatus.Submitting)
+            state(canonical).update { it.copy(rating = submitting) }
+            // An account cleared meanwhile, even one that is rating again, does not get this one's result.
+            fun finish(rating: AlbumRatingState) = state(canonical).update {
+                if (it.rating === submitting) it.copy(rating = rating) else it
+            }
             val rating = try {
                 when (val result = remote.submitAlbumRating(canonical, albumId, value)) {
                     is AlbumRatingSubmission.Rated ->
@@ -110,15 +115,13 @@ internal class NetworkTrackActionsRepository(
                     )
                 }
             } catch (cancellation: CancellationException) {
-                state(canonical).update {
-                    it.copy(rating = current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList()))
-                }
+                finish(current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList()))
                 throw cancellation
             } catch (_: Exception) {
                 // The request may have reached the station, so the outcome is unknown rather than failed.
                 current.copy(status = AlbumRatingStatus.Unconfirmed, options = emptyList())
             }
-            state(canonical).update { it.copy(rating = rating) }
+            finish(rating)
         }
     }
 

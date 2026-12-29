@@ -101,7 +101,9 @@ class MiniPlayerPlacementTest {
             composeRule.waitForIdle()
             val barTop = bounds("phone_navigation_bar").top
             val limit = if (destination == MainDestination.Player) barTop else bounds("persistent_mini_player").top
-            assertTrue("$destination: mini player is below the navigation bar", limit <= barTop)
+            if (destination != MainDestination.Player) {
+                assertTrue("$destination: the navigation bar covers the mini player", bounds("persistent_mini_player").bottom <= barTop)
+            }
             var checked = 0
             fun check(node: SemanticsNode) {
                 val tag = node.config.getOrNull(SemanticsProperties.TestTag)

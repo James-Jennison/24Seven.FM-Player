@@ -373,7 +373,7 @@ internal class NetworkStationExtrasRepository(
                     message = "Saving did not complete.$refused Reopen Edit profile to see what the station kept.",
                 )
             }
-            // A session that ended meanwhile cleared the editor, which stays cleared.
+            // A session that ended meanwhile cleared the editor, which stays as that left it.
             state.update { if (it.profileEdit.status == ProfileEditStatus.Saving) it.copy(profileEdit = saved) else it }
         }
     }
@@ -387,6 +387,21 @@ internal class NetworkStationExtrasRepository(
     override suspend fun clearSignedInState(stationId: StationId) {
         state(stationId.canonicalized()).update {
             it.copy(profileEdit = ProfileEditState(), memberFavorites = MemberFavoritesState())
+        }
+    }
+
+    override suspend fun expireSignedInState(stationId: StationId) {
+        state(stationId.canonicalized()).update {
+            val edit = it.profileEdit
+            val list = it.memberFavorites
+            it.copy(
+                profileEdit = if (edit.status == ProfileEditStatus.Closed) edit else ProfileEditState(ProfileEditStatus.SignInRequired),
+                memberFavorites = if (list.status == MemberFavoritesStatus.Closed) {
+                    list
+                } else {
+                    MemberFavoritesState(MemberFavoritesStatus.SignInRequired, list.memberName)
+                },
+            )
         }
     }
 

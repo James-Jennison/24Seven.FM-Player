@@ -45,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -425,6 +426,8 @@ class RadioPlaybackService : MediaLibraryService() {
         upNextJob?.cancel()
         upNextJob = serviceScope.launch {
             runCatching { queueRepository.refresh(stationId) }
+            // Stopping cancels this job, and runCatching holds that back.
+            ensureActive()
             val queue = queueRepository.currentQueue(stationId)
             if (player.currentMediaItem?.stationId() != stationId) return@launch
             sessionPlayer.setUpNext(upNextMediaItems(stationId, queue.upcoming, onAirTitle))

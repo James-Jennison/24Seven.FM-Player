@@ -1,12 +1,15 @@
 package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingOption
+import com.codeframe78.twentyfourseven.player.domain.AlbumRatingState
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteActionState
 import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingState
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -110,6 +113,42 @@ class NetworkTrackActionsRepositoryTest {
 
         assertEquals(AlbumRatingStatus.Unconfirmed, repository.observeTrackActions(station).first().rating.status)
         assertEquals(1, remote.ratingRequests)
+    }
+
+    @Test
+    fun `a rating that ends after sign-out is not shown however it ends`() = runTest {
+        val endings = listOf<() -> AlbumRatingSubmission>(
+            { AlbumRatingSubmission.Rated(page(AlbumRatingAccess.AlreadyRated)) },
+            { AlbumRatingSubmission.NotAccepted(page(AlbumRatingAccess.CanRate)) },
+            { AlbumRatingSubmission.Unconfirmed },
+            { throw IOException("timeout") },
+        )
+        for (ending in endings) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = NetworkTrackActionsRepository(FakeRemote(submit = { gate.await(); ending() }))
+            repository.openAlbumRating(station, "B0028ERCMU")
+            val rating = launch { repository.submitAlbumRating(station, "4.5") }
+            runCurrent()
+
+            repository.clear(station)
+            gate.complete(Unit)
+            rating.join()
+
+            assertEquals(AlbumRatingState(), repository.observeTrackActions(station).first().rating)
+        }
+    }
+
+    @Test
+    fun `a rating cancelled after sign-out is not shown`() = runTest {
+        val repository = NetworkTrackActionsRepository(FakeRemote(submit = { awaitCancellation() }))
+        repository.openAlbumRating(station, "B0028ERCMU")
+        val rating = launch { repository.submitAlbumRating(station, "4.5") }
+        runCurrent()
+
+        repository.clear(station)
+        rating.cancelAndJoin()
+
+        assertEquals(AlbumRatingState(), repository.observeTrackActions(station).first().rating)
     }
 
     @Test

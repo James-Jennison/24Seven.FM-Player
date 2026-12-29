@@ -1290,11 +1290,16 @@ class MainViewModelTest {
         backgroundScope.launch { viewModel.uiState.collect() }
         advanceUntilIdle()
 
-        val ends = listOf<() -> Unit>(
-            { viewModel.signOut(sst) },
-            { auth.emit(AuthState(sst, AuthStatus.Expired, errorMessage = "Expired")) },
+        val ends = listOf<Triple<() -> Unit, ProfileEditStatus, MemberFavoritesStatus>>(
+            Triple({ viewModel.signOut(sst) }, ProfileEditStatus.Closed, MemberFavoritesStatus.Closed),
+            // The station ended this one, so what was open says why it is gone.
+            Triple(
+                { auth.emit(AuthState(sst, AuthStatus.Expired, errorMessage = "Expired")) },
+                ProfileEditStatus.SignInRequired,
+                MemberFavoritesStatus.SignInRequired,
+            ),
         )
-        ends.forEach { end ->
+        ends.forEach { (end, profileStatus, favoritesStatus) ->
             auth.emit(AuthState(sst, AuthStatus.SignedIn, "Listener"))
             extras.openProfileEditor(sst)
             extras.updateProfileDraft(sst, SignedInExtrasRemote.PROFILE.copy(realName = "Unsaved"))
@@ -1306,9 +1311,10 @@ class MainViewModelTest {
             advanceUntilIdle()
 
             val shown = viewModel.uiState.value.extras
-            assertEquals(ProfileEditStatus.Closed, shown?.profileEdit?.status)
+            assertEquals(profileStatus, shown?.profileEdit?.status)
+            assertEquals(null, shown?.profileEdit?.form)
             assertEquals(null, shown?.profileEdit?.draft)
-            assertEquals(MemberFavoritesStatus.Closed, shown?.memberFavorites?.status)
+            assertEquals(favoritesStatus, shown?.memberFavorites?.status)
         }
     }
 

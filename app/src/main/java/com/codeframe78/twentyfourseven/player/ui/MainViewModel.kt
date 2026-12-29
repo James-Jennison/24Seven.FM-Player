@@ -578,7 +578,7 @@ class MainViewModel(
                                         requests.clear(station.id)
                                         trackActions.clear(station.id)
                                         privateMessages.clear(station.id)
-                                        extras.clearSignedInState(station.id)
+                                        extras.expireSignedInState(station.id)
                                     }
                                 }
                         }
