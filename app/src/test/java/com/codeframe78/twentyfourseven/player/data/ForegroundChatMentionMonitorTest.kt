@@ -16,6 +16,7 @@ import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationReposi
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationState
 import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyState
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,56 @@ class ForegroundChatMentionMonitorTest {
         now += 9 * 60_000L
         assertFalse(monitor.refresh(stationId))
         assertEquals(2, auth.verifications)
+    }
+
+    @Test
+    fun `says why it can no longer work`() = runTest {
+        val stationId = StationId("sst")
+        fun monitor(status: AuthStatus, safety: CommunitySafetyState = visibleSafety(), blocked: Boolean = false) =
+            ForegroundChatMentionMonitor(
+                FakeChatRepository(ChatState(stationId)),
+                FakeAuthRepository(AuthState(stationId, status, "Listener")),
+                FakeSafetyRepository(safety),
+                FakeNotifications(stationId),
+                notificationsBlocked = { blocked },
+            )
+
+        monitor(AuthStatus.Expired).let {
+            assertFalse(it.refresh(stationId))
+            assertEquals(ForegroundMonitorStopReason.SignedOut, it.stopReason)
+        }
+        monitor(AuthStatus.SignedIn, safety = CommunitySafetyState()).let {
+            assertFalse(it.refresh(stationId))
+            assertEquals(ForegroundMonitorStopReason.CommunityContentHidden, it.stopReason)
+        }
+        // The first pass runs while the notification permission may still be being asked for.
+        monitor(AuthStatus.SignedIn, blocked = true).let {
+            assertTrue(it.refresh(stationId))
+            assertFalse(it.refresh(stationId))
+            assertEquals(ForegroundMonitorStopReason.NotificationsBlocked, it.stopReason)
+        }
+    }
+
+    @Test
+    fun `a sign-in still under way does not stop the monitor`() = runTest {
+        val stationId = StationId("sst")
+        val chat = FakeChatRepository(ChatState(stationId))
+        val monitor = ForegroundChatMentionMonitor(
+            chat,
+            FakeAuthRepository(AuthState(stationId, AuthStatus.SigningIn)),
+            FakeSafetyRepository(visibleSafety()),
+            FakeNotifications(stationId),
+        )
+
+        assertTrue(monitor.refresh(stationId))
+        assertEquals(null, chat.refreshedStation)
+    }
+
+    @Test
+    fun `the permanent notification names a station as the catalogue does`() {
+        BootstrapStationRepository().availableStations().forEach { station ->
+            assertEquals(station.name, stationLabel(station.id))
+        }
     }
 
     private fun visibleSafety() = CommunitySafetyState(

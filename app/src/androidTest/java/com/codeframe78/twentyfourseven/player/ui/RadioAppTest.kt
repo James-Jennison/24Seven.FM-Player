@@ -90,6 +90,7 @@ import com.codeframe78.twentyfourseven.player.domain.ListenerActivityState
 import com.codeframe78.twentyfourseven.player.domain.MembershipTier
 import com.codeframe78.twentyfourseven.player.domain.RequestHistoryEntry
 import com.codeframe78.twentyfourseven.player.domain.RequestReadiness
+import androidx.compose.ui.test.hasSetTextAction
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -2177,6 +2178,113 @@ class RadioAppTest {
         composeRule.onNodeWithText(otherStationChatNotice(death.name, station.name, isPlaying = true)).assertIsDisplayed()
         composeRule.onNodeWithTag("show_selected_station_chat").performClick()
         assertEquals(1, shownSelected)
+    }
+
+    @Test
+    fun aSavedSignInBeingCheckedIsNotShownAsSignedOut() {
+        val member = station.copy(
+            capabilities = StationCapabilities(
+                supportsAuthentication = true,
+                supportsFavorites = true,
+                supportsChat = true,
+                supportsListenerActivity = true,
+                supportsPrivateMessages = true,
+            ),
+        )
+        var state by mutableStateOf(
+            sampleState().copy(
+                stations = listOf(member),
+                selectedStation = member,
+                auth = AuthState(member.id, AuthStatus.Restoring),
+                chat = ChatState(member.id, ChatLoadStatus.Ready),
+                destination = MainDestination.Favorites,
+            ),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                RadioApp(
+                    state = state,
+                    onSelectStation = {},
+                    onSelectDestination = {},
+                    onPlay = {},
+                    onPause = {},
+                    onStop = {},
+                    onRefreshQueue = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Checking sign-in…").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in to see your favorites").assertDoesNotExist()
+
+        composeRule.runOnIdle { state = state.copy(destination = MainDestination.Chat) }
+        composeRule.onNodeWithText("Checking sign-in…").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign in from More to send messages.").assertDoesNotExist()
+
+        composeRule.runOnIdle { state = state.copy(auth = AuthState(member.id, AuthStatus.SignedOut)) }
+        composeRule.onNodeWithText("Sign in from More to send messages.").assertIsDisplayed()
+        composeRule.runOnIdle { state = state.copy(destination = MainDestination.Favorites) }
+        composeRule.onNodeWithText("Sign in to see your favorites").assertIsDisplayed()
+    }
+
+    @Test
+    fun whatWasTypedForOneStationDoesNotAppearOnAnother() {
+        val first = accountStation("sst", "StreamingSoundtracks.com", "SST").copy(
+            capabilities = StationCapabilities(supportsAuthentication = true, supportsFavorites = true),
+        )
+        val second = accountStation("afm", "Adagio.FM", "Adagio").copy(
+            capabilities = StationCapabilities(supportsAuthentication = true, supportsFavorites = true),
+        )
+        fun signedOut(id: StationId) = AuthState(id, AuthStatus.SignedOut, antiSpamPrompt = "Two plus two")
+        fun on(selected: Station, destination: MainDestination, signedIn: Boolean) = sampleState().copy(
+            stations = listOf(first, second),
+            selectedStation = selected,
+            destination = destination,
+            accounts = listOf(first, second).map { StationAccountUiState(it, signedOut(it.id)) },
+            auth = if (signedIn) {
+                AuthState(selected.id, AuthStatus.SignedIn, displayName = "Listener")
+            } else {
+                signedOut(selected.id)
+            },
+            favorites = FavoriteTracksState(
+                selected.id,
+                FavoriteTracksLoadStatus.Ready,
+                tracks = listOf(FavoriteTrack(1, "Opening", "Album", "Composer")),
+            ),
+        )
+        var state by mutableStateOf(on(first, MainDestination.Favorites, signedIn = true))
+        composeRule.setContent {
+            MaterialTheme {
+                RadioApp(
+                    state = state,
+                    onSelectStation = {},
+                    onSelectDestination = {},
+                    onPlay = {},
+                    onPause = {},
+                    onStop = {},
+                    onRefreshQueue = {},
+                )
+            }
+        }
+        fun show(selected: Station, destination: MainDestination, signedIn: Boolean) {
+            composeRule.runOnIdle { state = on(selected, MainDestination.Player, signedIn) }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle { state = on(selected, destination, signedIn) }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("Open")
+        show(second, MainDestination.Favorites, signedIn = true)
+        composeRule.onNodeWithText("Open").assertDoesNotExist()
+        show(first, MainDestination.Favorites, signedIn = true)
+        composeRule.onNodeWithText("Open").assertExists()
+
+        show(first, MainDestination.More, signedIn = false)
+        composeRule.onNodeWithTag("account_username_sst").performScrollTo().performTextInput("sstname")
+        show(second, MainDestination.More, signedIn = false)
+        composeRule.onNodeWithText("sstname").assertDoesNotExist()
+        show(first, MainDestination.More, signedIn = false)
+        composeRule.onNodeWithText("sstname").assertExists()
     }
 
     private fun sampleState() = MainUiState(

@@ -8,6 +8,8 @@ import java.security.MessageDigest
 data class CommunityNotificationState(
     val chatMentionStationIds: Set<StationId> = emptySet(),
     val foregroundMonitorStationId: StationId? = null,
+    /** Why the app last turned the closed-app monitor off by itself, until it is turned on again. */
+    val monitorStop: ForegroundMonitorStop? = null,
 ) {
     fun chatMentionsEnabled(stationId: StationId?): Boolean =
         stationId != null && stationId in chatMentionStationIds
@@ -16,6 +18,17 @@ data class CommunityNotificationState(
         stationId != null && foregroundMonitorStationId == stationId
 
 }
+
+enum class ForegroundMonitorStopReason {
+    SignedOut,
+    NotificationsBlocked,
+    CommunityContentHidden,
+    StationUnavailable,
+    NotStarted,
+}
+
+/** [stationId] is null when the monitored station is no longer in the app. */
+data class ForegroundMonitorStop(val reason: ForegroundMonitorStopReason, val stationId: StationId?)
 
 data class ChatMentionSnapshot(
     val stationId: StationId,
@@ -33,7 +46,14 @@ interface CommunityNotificationRepository {
     /** User-controlled, one-station monitor while the app is closed. */
     suspend fun setForegroundChatMonitorEnabled(stationId: StationId, enabled: Boolean) = Unit
 
-    /** Turns the closed-app monitor's setting off when a restart, update or force stop has ended the monitor. */
+    /** Turns the closed-app monitor off because it can no longer work, and keeps why for the settings screen. */
+    suspend fun stopForegroundChatMonitor(stationId: StationId, reason: ForegroundMonitorStopReason) =
+        setForegroundChatMonitorEnabled(stationId, false)
+
+    /**
+     * Starts the closed-app monitor again when its setting is on and a restart, update or force stop has ended it.
+     * The setting is the user's, so it is turned off only when the monitor can no longer work.
+     */
     suspend fun reconcileForegroundChatMonitor() = Unit
 
     fun processChatSnapshot(snapshot: ChatMentionSnapshot)

@@ -36,6 +36,9 @@ class PollingChatRepository internal constructor(
     private val failedReads = ConcurrentHashMap.newKeySet<StationId>()
     private val unconfirmedSends = ConcurrentHashMap<StationId, UnconfirmedSend>()
 
+    /** Raised when sends are forgotten, so one still in flight does not report to the next account. */
+    private val forgottenSends = ConcurrentHashMap<StationId, Int>()
+
     private class UnconfirmedSend(val text: String, val isShownIn: (List<ChatMessage>) -> Boolean)
 
     init {
@@ -142,6 +145,7 @@ class PollingChatRepository internal constructor(
         // The send is marked before it waits for a read in flight, so the composer shows it at once and a second
         // tap cannot post the message twice.
         if (state.getAndUpdate { it.copy(isSending = true, sendErrorMessage = null) }.isSending) return
+        val generation = forgottenSends[stationId]
         try {
             lock(stationId).withLock {
                 unconfirmedSends -= stationId
@@ -162,6 +166,10 @@ class PollingChatRepository internal constructor(
                     }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
+                        if (forgottenSends[stationId] != generation) {
+                            state.update { it.copy(isSending = false) }
+                            return@onFailure
+                        }
                         if (error is ChatSendException.NotConfirmed) {
                             unconfirmedSends[stationId] = UnconfirmedSend(value, error.isShownIn)
                             // The next read is what tells the user whether it arrived, so it need not wait.
@@ -180,6 +188,14 @@ class PollingChatRepository internal constructor(
             // Reached with the flag still set only when the caller was cancelled while waiting.
             state.update { if (it.isSending) it.copy(isSending = false) else it }
         }
+    }
+
+    override fun clearSendState(stationId: StationId, keepUnconfirmed: Boolean) {
+        val state = state(stationId)
+        if (keepUnconfirmed && state.value.isAwaitingSendCheck) return
+        if (!keepUnconfirmed) forgottenSends.merge(stationId, 1, Int::plus)
+        unconfirmedSends -= stationId
+        state.update { it.copy(sendErrorMessage = null, isAwaitingSendCheck = false) }
     }
 
     private fun ChatState.nextSent(text: String) = SentChatMessage((lastSent?.sequence ?: 0) + 1, text)

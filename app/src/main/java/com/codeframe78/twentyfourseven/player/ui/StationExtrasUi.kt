@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -195,6 +196,7 @@ internal fun MemberProfileDialog(state: MainUiState, actions: StationExtrasActio
                         stationName = station.shortName,
                         showsFavorites = station.capabilities.supportsMemberFavorites && it.memberNumber != null,
                         signedIn = signedIn,
+                        checkingSignIn = state.auth.isCheckingSignIn,
                         onOpenFavorites = actions.onOpenMemberFavorites,
                         onMessage = if (offersMessage) {
                             {
@@ -298,6 +300,7 @@ private fun MemberProfileBody(
     stationName: String,
     showsFavorites: Boolean,
     signedIn: Boolean,
+    checkingSignIn: Boolean,
     onOpenFavorites: () -> Unit,
     onMessage: (() -> Unit)?,
     canMessage: Boolean,
@@ -344,8 +347,11 @@ private fun MemberProfileBody(
             }
             if (onMessage != null && !canMessage) {
                 Text(
-                    if (signedIn) "Turn on community content in More to send private messages."
-                    else "Sign in to $stationName to send a private message.",
+                    when {
+                        signedIn -> "Turn on community content in More to send private messages."
+                        checkingSignIn -> CHECKING_SIGN_IN
+                        else -> "Sign in to $stationName to send a private message."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -397,7 +403,8 @@ private fun MemberProfileBody(
             }
             if (showsFavorites && !signedIn) {
                 Text(
-                    "Sign in to $stationName to see ${profile.username}'s favorites.",
+                    if (checkingSignIn) CHECKING_SIGN_IN
+                    else "Sign in to $stationName to see ${profile.username}'s favorites.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -802,7 +809,8 @@ internal fun StationNewsSection(state: MainUiState, actions: StationExtrasAction
                 Text("Loading news…")
             }
             else -> {
-                news.stories.forEach { story -> StationNewsCard(story) }
+                // Stations number their stories alike, so each card's saved state is kept per station.
+                news.stories.forEach { story -> key(station.id.value) { key(story.id) { StationNewsCard(story) } } }
                 IconButton(
                     onClick = actions.onRefreshNews,
                     enabled = news.status != StationNewsStatus.Loading,

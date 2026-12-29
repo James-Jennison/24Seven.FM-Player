@@ -91,7 +91,8 @@ internal class SmileyStore<T : Any>(
     private suspend fun source(address: String): String {
         sources[address]?.let { return it }
         return lock(address).withLock {
-            sources[address] ?: withContext(readContext) { read(address) }.also { sources[address] = it }
+            // Stored inside the read's context: a caller cancelled meanwhile must not throw the download away.
+            sources[address] ?: withContext(readContext) { read(address).also { sources[address] = it } }
         }
     }
 
@@ -102,6 +103,11 @@ internal class SmileyStore<T : Any>(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
+        null
+    } catch (_: StackOverflowError) {
+        // A broken or hostile drawing, such as one that refers to itself, shows as its text code.
+        null
+    } catch (_: OutOfMemoryError) {
         null
     }
 }

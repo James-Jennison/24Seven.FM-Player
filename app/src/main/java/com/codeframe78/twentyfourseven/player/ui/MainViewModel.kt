@@ -762,6 +762,8 @@ class MainViewModel(
     fun signIn(stationId: StationId, username: String, password: String, securityCode: String) = viewModelScope.launch {
         auth.signIn(stationId, username, password, securityCode)
         if (auth.observeAuth(stationId).first().status != AuthStatus.SignedIn) return@launch
+        // A "signed out" send error is out of date; an unconfirmed send stays until the chat has been checked.
+        chat.clearSendState(stationId, keepUnconfirmed = true)
         // A "sign in to see your favorites" answer from before this sign-in no longer applies.
         favorites.clear(stationId)
         // On More, the signed-in station's activity is loaded by the observer of that screen.
@@ -773,6 +775,7 @@ class MainViewModel(
 
     fun signOut(stationId: StationId) = viewModelScope.launch {
         setChatDraft(stationId, "")
+        chat.clearSendState(stationId)
         auth.signOut(stationId)
         favorites.clear(stationId)
         listenerActivity.clear(stationId)

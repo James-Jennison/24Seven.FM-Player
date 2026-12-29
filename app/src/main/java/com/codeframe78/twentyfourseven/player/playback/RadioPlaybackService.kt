@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -120,6 +121,20 @@ class RadioPlaybackService : MediaLibraryService() {
         }
 
         override fun release() = player.stop()
+    }
+    // ExoPlayer holds nothing while it is idle between retries. Every hold has a time limit.
+    private val reconnectWakeLock = object : ReconnectWakeLock {
+        private val lock by lazy {
+            getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "24SevenPlayer:reconnect")
+                .apply { setReferenceCounted(false) }
+        }
+
+        override fun keepAwake(millis: Long) = lock.acquire(millis)
+
+        override fun allowSleep() {
+            if (lock.isHeld) lock.release()
+        }
     }
     private val recoveryListener = object : Player.Listener {
         private var lastPlaybackState = Player.STATE_IDLE
@@ -336,11 +351,10 @@ class RadioPlaybackService : MediaLibraryService() {
                 cancel
             },
             elapsedRealtimeMillis = SystemClock::elapsedRealtime,
-            isOtherAudioActive = {
-                // A call counts too: opening the stream during one is refused audio focus and leaves it paused.
-                val audio = getSystemService(AudioManager::class.java)
-                audio.isMusicActive || audio.mode != AudioManager.MODE_NORMAL
-            },
+            isOtherAudioActive = { getSystemService(AudioManager::class.java).isMusicActive },
+            // Opening the stream during a call is refused audio focus and leaves it paused.
+            isCallActive = { getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL },
+            wakeLock = reconnectWakeLock,
             onPhaseChanged = {
                 publishSessionExtras()
                 sessionPlayer.refresh()

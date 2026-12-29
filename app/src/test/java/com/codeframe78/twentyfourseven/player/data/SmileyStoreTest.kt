@@ -6,9 +6,15 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -59,6 +65,47 @@ class SmileyStoreTest {
         offline = false
         assertTrue(store.still("https://station.test/s.svg#a", 20, 20) != null)
         assertEquals(2, reads.size)
+    }
+
+    @Test
+    fun `a download is kept when the smiley that asked for it leaves the screen`() = runBlocking {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val store = SmileyStore(
+            read = {
+                reads.incrementAndGet()
+                reading.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                sprite
+            },
+            render = { svg, _, _ -> svg },
+            sizeOf = { it.length },
+            readContext = Dispatchers.IO,
+            renderContext = EmptyCoroutineContext,
+        )
+        val first = launch(Dispatchers.Default) { store.still("https://station.test/s.svg#a", 20, 20) }
+        assertTrue(reading.await(5, TimeUnit.SECONDS))
+        first.cancel()
+        release.countDown()
+        first.join()
+
+        assertTrue(store.still("https://station.test/s.svg#a", 20, 20) != null)
+        assertEquals(1, reads.get())
+    }
+
+    @Test
+    fun `a drawing that overflows or runs out of memory gives no picture instead of crashing`() = runTest {
+        for (error in listOf(StackOverflowError(), OutOfMemoryError())) {
+            val store = SmileyStore<String>(
+                read = { sprite },
+                render = { _, _, _ -> throw error },
+                sizeOf = { it.length },
+                readContext = EmptyCoroutineContext,
+                renderContext = EmptyCoroutineContext,
+            )
+            assertNull(store.still("https://station.test/s.svg#a", 20, 20))
+        }
     }
 
     @Test

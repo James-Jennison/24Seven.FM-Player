@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -309,7 +310,7 @@ internal fun CalendarSection(state: MainUiState, actions: StationExtrasActions) 
         if (calendar.status == CalendarStatus.Idle) actions.onRefreshCalendar()
     }
     val today = remember { MonthDay.from(LocalDate.now(STATION_CLOCK_ZONE)) }
-    var shownDays by rememberSaveable(station.id.value) { mutableIntStateOf(INITIAL_CALENDAR_DAYS) }
+    var shownDays by key(station.id.value) { rememberSaveable { mutableIntStateOf(INITIAL_CALENDAR_DAYS) } }
     val ordered = remember(calendar.days, today) { calendar.days.startingAt(today) }
     val showsMembers = state.communitySafety.canViewCommunityContent
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("station_calendar")) {
@@ -418,7 +419,7 @@ internal fun MembersDialog(state: MainUiState, actions: StationExtrasActions) {
     val members = state.extras?.members ?: return
     if (members.status == MembersStatus.Closed) return
     val station = state.selectedStation ?: return
-    var query by rememberSaveable(station.id.value) { mutableStateOf(members.query) }
+    var query by key(station.id.value) { rememberSaveable { mutableStateOf(members.query) } }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = actions.onCloseMembers,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),

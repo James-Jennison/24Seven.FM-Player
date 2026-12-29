@@ -247,6 +247,52 @@ class PollingChatRepositoryTest {
     }
 
     @Test
+    fun `an account change forgets the outcome of an earlier send`() = runTest {
+        val repository = repository(FakeRemote(sendFailure = ChatSendException.NotSignedIn())) { testScheduler.currentTime }
+        repository.sendMessage(stationId, "Hello")
+
+        repository.clearSendState(stationId)
+
+        val state = repository.observeCachedChat(stationId).first()
+        assertEquals(null, state.sendErrorMessage)
+        assertFalse(state.isAwaitingSendCheck)
+    }
+
+    @Test
+    fun `signing in again keeps an unconfirmed send locked and signing out forgets it`() = runTest {
+        val repository = repository(FakeRemote(sendFailure = ChatSendException.NotConfirmed())) { testScheduler.currentTime }
+        repository.sendMessage(stationId, "Hello")
+
+        repository.clearSendState(stationId, keepUnconfirmed = true)
+        assertTrue(repository.observeCachedChat(stationId).first().isAwaitingSendCheck)
+        assertTrue(repository.observeCachedChat(stationId).first().sendErrorMessage != null)
+
+        repository.clearSendState(stationId)
+        assertFalse(repository.observeCachedChat(stationId).first().isAwaitingSendCheck)
+        assertEquals(null, repository.observeCachedChat(stationId).first().sendErrorMessage)
+    }
+
+    @Test
+    fun `a send forgotten while waiting does not report its failure afterwards`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = repository(
+            FakeRemote(fetchGate = gate, sendFailure = ChatSendException.NotSignedIn()),
+        ) { testScheduler.currentTime }
+        val read = launch { repository.refresh(stationId) }
+        runCurrent()
+        val send = launch { repository.sendMessage(stationId, "Hello") }
+        runCurrent()
+
+        repository.clearSendState(stationId)
+        gate.complete(Unit)
+        read.join()
+        send.join()
+
+        assertEquals(null, repository.observeCachedChat(stationId).first().sendErrorMessage)
+        assertFalse(repository.observeCachedChat(stationId).first().isSending)
+    }
+
+    @Test
     fun `an unconfirmed send cannot be repeated until the chat is read again`() = runTest {
         val remote = FakeRemote(sendFailure = ChatSendException.NotConfirmed())
         val repository = repository(remote) { testScheduler.currentTime }

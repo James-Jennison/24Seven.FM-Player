@@ -23,6 +23,7 @@ internal class NetworkFavoriteTracksRepository(
 ) : FavoriteTracksRepository {
     private val states = ConcurrentHashMap<StationId, MutableStateFlow<FavoriteTracksState>>()
     private val locks = ConcurrentHashMap<StationId, Mutex>()
+    private val pendingChanges = ConcurrentHashMap.newKeySet<StationId>()
 
     override fun observeFavorites(stationId: StationId): Flow<FavoriteTracksState> =
         state(stationId).asStateFlow()
@@ -164,24 +165,24 @@ internal class NetworkFavoriteTracksRepository(
     }
 
     override suspend fun changeFavorite(stationId: StationId, songId: String, change: FavoriteChange): Unit =
-        lock(stationId).withLock { applyChange(stationId, songId, change) }
+        oneChangeAtATime(stationId) { applyChange(stationId, songId, change) }
 
     override suspend fun changeRankedFavorite(stationId: StationId, track: FavoriteTrack, change: FavoriteChange): Unit =
-        lock(stationId).withLock {
+        oneChangeAtATime(stationId) {
             val row = state(stationId).value.ranked.tracks.firstOrNull { it.position == track.position }
             // The list may have been read again since the listener chose the row. Another track now in that place,
             // same-titled or not, is left alone.
             if (row == null || !row.isSameRow(track)) {
                 update(stationId) { it.copy(change = FavoriteChangeState(FavoriteChangeStatus.Failed, change, null)) }
-                return@withLock
+                return@oneChangeAtATime
             }
-            row.songId?.let { return@withLock applyChange(stationId, it, change) }
-            val albumId = row.albumId ?: return@withLock
+            row.songId?.let { return@oneChangeAtATime applyChange(stationId, it, change) }
+            val albumId = row.albumId ?: return@oneChangeAtATime
             update(stationId) { it.copy(change = FavoriteChangeState(FavoriteChangeStatus.Working, change, null)) }
             val status = try {
                 // Read from the album page each time, so a number is never older than the change it is used for.
                 val songId = remote.findSongId(stationId, albumId, row.title)
-                if (songId != null) return@withLock applyChange(stationId, songId, change, row = row)
+                if (songId != null) return@oneChangeAtATime applyChange(stationId, songId, change, row = row)
                 FavoriteChangeStatus.Failed
             } catch (cancellation: CancellationException) {
                 update(stationId) { it.copy(change = FavoriteChangeState()) }
@@ -194,6 +195,19 @@ internal class NetworkFavoriteTracksRepository(
             // Nothing was sent to the station, so the lists are left as they are.
             update(stationId) { it.copy(change = FavoriteChangeState(status, change, null)) }
         }
+
+    /**
+     * A change tapped while another is waiting behind a read, or being sent, is dropped: queued, the same move
+     * would reach the station twice.
+     */
+    private suspend fun oneChangeAtATime(stationId: StationId, change: suspend () -> Unit) {
+        if (!pendingChanges.add(stationId)) return
+        try {
+            lock(stationId).withLock { change() }
+        } finally {
+            pendingChanges.remove(stationId)
+        }
+    }
 
     /**
      * [row] is the ranked row a song number was read from an album page for; otherwise [songId] must be on a row

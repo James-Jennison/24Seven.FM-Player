@@ -157,18 +157,30 @@ internal val EMOTICON_PATH_PREFIXES = listOf(
  * (whose alt text the module sets to the code itself) or decoded `&#...;` emoji, the words around them must match.
  */
 internal fun ChatMessage.confirmsSubmission(submitted: String): Boolean {
-    val expected = submitted.toSubmittedChatVisibleText()
-    if (messageText == expected || messageText.toSubmittedChatVisibleText() == expected) return true
-    val feedWords = parts.filterIsInstance<ChatMessagePart.Text>().joinToString(" ") { it.value }.chatWords()
-    val decoded = submitted.decodeChatNumericEntities()
+    val expected = submitted.toSubmittedChatVisibleText().withPlainHorns()
+    if (messageText.withPlainHorns() == expected) return true
+    if (messageText.toSubmittedChatVisibleText().withPlainHorns() == expected) return true
+    val feedWords = parts.filterIsInstance<ChatMessagePart.Text>().joinToString(" ") { it.value }
+        .withPlainHorns()
+        .chatWords()
+    val decoded = submitted.decodeChatNumericEntities().withPlainHorns()
     val submittedWords = decoded.replace(PHPBB_EMOTICON_CODE, " ").chatWords()
     if (submittedWords.isNotEmpty()) return feedWords == submittedWords
     // A message of pictures alone has no words to compare, so the same pictures must appear in the same order.
     val codes = PHPBB_EMOTICON_CODE.findAll(decoded).map { it.groupValues[1] }.toList()
     val pictures = parts.filterIsInstance<ChatMessagePart.Emoticon>().map { it.altText.trim('-', ' ') }
     return codes.isNotEmpty() && feedWords.isEmpty() && pictures.size == codes.size &&
-        pictures.zip(codes).all { (picture, code) -> picture.equals(code, ignoreCase = true) }
+        pictures.zip(codes).all { (picture, code) ->
+            picture.equals(code, ignoreCase = true) ||
+                picture.withPlainHorns() == PLAIN_HORNS && code.equals(HORNS_CODE, ignoreCase = true)
+        }
 }
+
+/** The stations list `\m/` as another way to type -handr-, and show that picture's text as `m/`. */
+private fun String.withPlainHorns(): String = replace("\\m/", PLAIN_HORNS)
+
+private const val PLAIN_HORNS = "m/"
+private const val HORNS_CODE = "handr"
 
 private fun String.chatWords(): List<String> = split(Regex("\\s+")).filter(String::isNotEmpty)
 

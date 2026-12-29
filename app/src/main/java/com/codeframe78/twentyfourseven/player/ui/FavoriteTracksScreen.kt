@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,10 +83,10 @@ internal fun FavoriteTracksScreen(
 ) {
     val favorites = state.favorites
     val signedIn = state.auth?.status == AuthStatus.SignedIn
-    var filter by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var sortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(FavoriteTrackSortOrder.Position) }
+    var filter by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf("") } }
+    var sortOrder by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(FavoriteTrackSortOrder.Position) } }
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var showRanking by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    var showRanking by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(false) } }
     val canRank = signedIn && state.selectedStation?.capabilities?.supportsFavoriteManagement == true
     // Refresh reads whichever list is on screen.
     val showsRanking = canRank && showRanking && favorites?.status == FavoriteTracksLoadStatus.Ready
@@ -132,6 +133,12 @@ internal fun FavoriteTracksScreen(
 
             if (state.selectedStation?.capabilities?.supportsFavorites != true) {
                 item { Text("Favorite tracks have not been verified for this station.") }
+                return@LazyColumn
+            }
+
+            // A saved sign-in being checked is not signed out, so there is no sign-in button yet.
+            if (state.auth.isCheckingSignIn) {
+                item { Text(CHECKING_SIGN_IN) }
                 return@LazyColumn
             }
 

@@ -121,6 +121,42 @@ class NetworkFavoriteTracksRepositoryTest {
         assertEquals(FavoriteChangeStatus.Failed, broken.observeFavorites(stationId).first().change.status)
     }
 
+    @Test
+    fun `a move tapped again while a ranked read is running is sent once`() = runTest {
+        for (songId in listOf("12", null)) {
+            val ranked = listOf(
+                FavoriteTrack(1, "Opening", "Album", "Composer", songId = "11"),
+                FavoriteTrack(2, "Finale", "Album Two", "Composer", songId = songId, albumId = "B000000002"),
+            )
+            val remote = FakeFavoriteTracksRemote(ranked = ranked, rankedPages = 3).apply {
+                albumSongIds = mapOf(("B000000002" to "Finale") to "12")
+            }
+            val repository = NetworkFavoriteTracksRepository(remote)
+            repository.refreshRanked(stationId)
+
+            for (read in listOf<suspend () -> Unit>(
+                { repository.loadMoreRanked(stationId) },
+                { repository.refreshRanked(stationId) },
+            )) {
+                remote.changes.clear()
+                val gate = CompletableDeferred<Unit>()
+                remote.rankedGate = gate
+                val row = repository.row(2)
+                launch { read() }
+                runCurrent()
+                launch { repository.changeRankedFavorite(stationId, row, FavoriteChange.MoveUp) }
+                launch { repository.changeRankedFavorite(stationId, row, FavoriteChange.MoveUp) }
+                runCurrent()
+                gate.complete(Unit)
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(listOf("12" to FavoriteChange.MoveUp), remote.changes)
+                assertEquals(FavoriteChangeStatus.Done, repository.observeFavorites(stationId).first().change.status)
+                remote.rankedGate = null
+            }
+        }
+    }
+
     private class FakeFavoriteTracksRemote(
         var tracks: List<FavoriteTrack> = emptyList(),
         var failure: Throwable? = null,
@@ -137,6 +173,7 @@ class NetworkFavoriteTracksRepositoryTest {
 
         var gate: CompletableDeferred<Unit>? = null
         var rankedByPage: Map<Int, List<FavoriteTrack>>? = null
+        var rankedGate: CompletableDeferred<Unit>? = null
 
         override suspend fun load(stationId: StationId, page: Int, requestableOnly: Boolean): FavoriteTracksPage {
             gate?.await()
@@ -148,6 +185,7 @@ class NetworkFavoriteTracksRepositoryTest {
         }
 
         override suspend fun loadRanked(stationId: StationId, page: Int): RankedFavoritesPage {
+            rankedGate?.await()
             failure?.let { throw it }
             // A later page lists other tracks, as the station's does.
             val pageRanked = rankedByPage?.get(page)

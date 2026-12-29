@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.RequestHistoryEntry
 import com.codeframe78.twentyfourseven.player.ui.theme.requestAvailableGreen
 import androidx.compose.material.icons.filled.HelpOutline
@@ -784,7 +785,7 @@ private fun ChatMessages(
         draft = value
         stationId?.let { onDraftChange(it, value.text) }
     }
-    var pickerOpen by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
+    var pickerOpen by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(false) } }
     var pickerNotice by remember { mutableStateOf<String?>(null) }
     val messageKeys = remember(chat.messages) { chatMessageKeys(chat.messages) }
     val signedIn = state.auth?.status == AuthStatus.SignedIn
@@ -1023,7 +1024,7 @@ private fun ChatMessages(
                 )
             }
             Text(
-                "Sign in from More to send messages.",
+                if (state.auth.isCheckingSignIn) CHECKING_SIGN_IN else "Sign in from More to send messages.",
                 style = ChatLineStyle(),
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1819,6 +1820,17 @@ private fun AboutFooter() {
     )
 }
 
+internal fun monitorStopNotice(reason: ForegroundMonitorStopReason, stationName: String): String {
+    val cause = when (reason) {
+        ForegroundMonitorStopReason.SignedOut -> "you are signed out of $stationName"
+        ForegroundMonitorStopReason.NotificationsBlocked -> "notifications are blocked"
+        ForegroundMonitorStopReason.CommunityContentHidden -> "community content is turned off"
+        ForegroundMonitorStopReason.StationUnavailable -> "the station it watched is no longer in the app"
+        ForegroundMonitorStopReason.NotStarted -> "Android did not let it start"
+    }
+    return "The closed-app monitor was turned off because $cause."
+}
+
 @Composable
 private fun CommunityNotificationSection(
     state: MainUiState,
@@ -1841,6 +1853,9 @@ private fun CommunityNotificationSection(
     ) {
         Card(Modifier.fillMaxWidth().testTag("community_notification_controls")) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                state.communityNotifications.monitorStop
+                    ?.takeIf { it.stationId == null || it.stationId == station.id }
+                    ?.let { Footnote(monitorStopNotice(it.reason, station.shortName)) }
                 SettingSwitchRow(
                     title = "Mention notifications",
                     description = "Tells you when your ${station.shortName} name comes up in chat. Members you blocked are ignored.",
@@ -1852,7 +1867,9 @@ private fun CommunityNotificationSection(
                 )
                 if (!eligible) {
                     Footnote(
-                        if (enabled) {
+                        if (state.auth.isCheckingSignIn) {
+                            CHECKING_SIGN_IN
+                        } else if (enabled) {
                             "Paused until you sign in and show community content for this station. You can still turn it off."
                         } else {
                             "Sign in and show community content for this station to turn this on."
@@ -2447,14 +2464,17 @@ private fun AccountSection(
                 visibleAccounts.chunked(2).forEach { rowAccounts ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         rowAccounts.forEach { account ->
-                            AccountCard(
-                                account = account,
-                                isSelectedStation = account.station.id == state.selectedStation?.id,
-                                onRefresh = onRefresh,
-                                onSignIn = onSignIn,
-                                onSignOut = onSignOut,
-                                modifier = Modifier.weight(1f),
-                            )
+                            // Keyed, so what was typed for one station's sign-in stays with that station.
+                            key(account.station.id.value) {
+                                AccountCard(
+                                    account = account,
+                                    isSelectedStation = account.station.id == state.selectedStation?.id,
+                                    onRefresh = onRefresh,
+                                    onSignIn = onSignIn,
+                                    onSignOut = onSignOut,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                         if (rowAccounts.size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -2463,13 +2483,15 @@ private fun AccountSection(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 visibleAccounts.forEach { account ->
-                    AccountCard(
-                        account = account,
-                        isSelectedStation = account.station.id == state.selectedStation?.id,
-                        onRefresh = onRefresh,
-                        onSignIn = onSignIn,
-                        onSignOut = onSignOut,
-                    )
+                    key(account.station.id.value) {
+                        AccountCard(
+                            account = account,
+                            isSelectedStation = account.station.id == state.selectedStation?.id,
+                            onRefresh = onRefresh,
+                            onSignIn = onSignIn,
+                            onSignOut = onSignOut,
+                        )
+                    }
                 }
             }
         }
@@ -2515,7 +2537,7 @@ private fun ListenerActivitySection(
         } ?: "Request cooldown active"
         RequestReadiness.Unknown, null -> "Not reported by station"
     }
-    var showAllRequests by rememberSaveable(station.id.value) { mutableStateOf(false) }
+    var showAllRequests by key(station.id.value) { rememberSaveable { mutableStateOf(false) } }
 
     if (showTitle) Text("Request activity", style = MaterialTheme.typography.titleMedium)
     Card(Modifier.fillMaxWidth().testTag("listener_activity_card")) {
@@ -2544,6 +2566,7 @@ private fun ListenerActivitySection(
                 }
             }
             when {
+                state.auth.isCheckingSignIn -> Text(CHECKING_SIGN_IN, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.auth?.status != AuthStatus.SignedIn -> Text(
                     "Sign in to ${station.shortName} above to see your request activity.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2859,7 +2882,7 @@ private fun AccountCard(
                         Spacer(Modifier.width(12.dp))
                         Text(
                             when (auth.status) {
-                                AuthStatus.Restoring -> "Checking sign-in…"
+                                AuthStatus.Restoring -> CHECKING_SIGN_IN
                                 AuthStatus.SigningIn -> "Signing in…"
                                 else -> "Loading sign-in…"
                             },
@@ -3058,9 +3081,9 @@ private fun SongRequestSection(
     showTitle: Boolean = true,
 ) {
     val requests = state.requests
-    var query by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var field by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(RequestSearchField.Title) }
-    var trackSortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(TrackSortOrder.LibraryOrder) }
+    var query by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf("") } }
+    var field by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(RequestSearchField.Title) } }
+    var trackSortOrder by key(state.selectedStation?.id?.value) { rememberSaveable { mutableStateOf(TrackSortOrder.LibraryOrder) } }
     var trackSortMenuOpen by remember { mutableStateOf(false) }
     val signedIn = state.auth?.status == AuthStatus.SignedIn
 
@@ -3178,7 +3201,13 @@ private fun SongRequestSection(
             requests?.tracks?.takeIf { it.isNotEmpty() }?.let { tracks ->
                 Text(requests.albumTitle ?: "Album tracks", style = MaterialTheme.typography.titleSmall)
                 if (!signedIn) {
-                    Text("Sign in to request a track. Library browsing remains available without an account.")
+                    Text(
+                        if (state.auth.isCheckingSignIn) {
+                            CHECKING_SIGN_IN
+                        } else {
+                            "Sign in to request a track. Library browsing remains available without an account."
+                        },
+                    )
                 }
                 Box {
                     TextButton(

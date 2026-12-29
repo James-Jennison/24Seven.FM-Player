@@ -1285,6 +1285,38 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `sign-in and sign-out forget earlier chat send outcomes and a refused sign-in does not`() = runTest(dispatcher) {
+        val stationId = StationId("sst")
+        val auth = FakeAuthRepository()
+        val chat = FakeChatRepository()
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            chat,
+            UnavailableSongRequestRepository(),
+            FakeFavoriteTracksRepository(FavoriteTracksState(stationId)),
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        advanceUntilIdle()
+
+        viewModel.signIn(stationId, "Listener", "secret", "1234")
+        advanceUntilIdle()
+        viewModel.signOut(stationId)
+        advanceUntilIdle()
+        assertEquals(listOf(stationId to true, stationId to false), chat.clearedSendStates)
+
+        chat.clearedSendStates.clear()
+        auth.refusesSignIn = true
+        viewModel.signIn(stationId, "Listener", "wrong", "1234")
+        advanceUntilIdle()
+        assertTrue(chat.clearedSendStates.isEmpty())
+    }
+
+    @Test
     fun `favorites load for a station selected from outside the app and after sign-in`() = runTest(dispatcher) {
         val sst = StationId("sst")
         val afm = StationId("afm")
@@ -1402,6 +1434,7 @@ class MainViewModelTest {
         val signedInStations = mutableListOf<StationId>()
         val signedOutStations = mutableListOf<StationId>()
         val pendingRestores = mutableMapOf<StationId, CompletableDeferred<Unit>>()
+        var refusesSignIn = false
 
         override fun observeAuth(stationId: StationId): Flow<AuthState> = state(stationId)
 
@@ -1421,6 +1454,7 @@ class MainViewModelTest {
             securityCode: String,
         ) {
             signedInStations += stationId
+            if (refusesSignIn) return
             state(stationId).value = AuthState(stationId, AuthStatus.SignedIn, displayName = username)
         }
 
@@ -1648,6 +1682,12 @@ class MainViewModelTest {
 
         override suspend fun loadEmoticons(stationId: StationId) {
             emoticonsStation = stationId
+        }
+
+        val clearedSendStates = mutableListOf<Pair<StationId, Boolean>>()
+
+        override fun clearSendState(stationId: StationId, keepUnconfirmed: Boolean) {
+            clearedSendStates += stationId to keepUnconfirmed
         }
 
         var emoticonsStation: StationId? = null

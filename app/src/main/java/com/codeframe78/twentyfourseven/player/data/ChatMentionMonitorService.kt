@@ -17,8 +17,10 @@ import com.codeframe78.twentyfourseven.player.domain.ChatMentionSnapshot
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunityNotificationRepository
 import com.codeframe78.twentyfourseven.player.domain.CommunitySafetyRepository
+import com.codeframe78.twentyfourseven.player.domain.ForegroundMonitorStopReason
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.canonicalized
+import com.codeframe78.twentyfourseven.player.domain.stationCatalogName
 import com.codeframe78.twentyfourseven.player.domain.toSupportedStationIdOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /**
- * A visible, user-started monitor for one opted-in station chat. It neither starts
- * at boot nor includes Chat text in the permanent Android notification.
+ * A visible, user-started monitor for one opted-in station chat. While the user leaves it on it is started again
+ * after a restart or app update. Its permanent Android notification includes no Chat text.
  */
 class ChatMentionMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -46,6 +48,7 @@ class ChatMentionMonitorService : Service() {
             auth = container.authRepository,
             safety = container.communitySafetyRepository,
             notifications = container.communityNotificationRepository,
+            notificationsBlocked = { areChatMentionNotificationsBlocked() },
         )
     }
 
@@ -61,11 +64,12 @@ class ChatMentionMonitorService : Service() {
             stopMonitoring()
             return START_NOT_STICKY
         }
-        // Android 12 and later can refuse to promote a service the system restarted in the background. The monitor
-        // then turns itself off, so the setting never claims a monitor that is not running.
+        // Android 12 and later can refuse to promote a service the system restarted in the background. The setting
+        // stays on, and opening the app starts the monitor again.
         val promoted = runCatching { startForeground(NOTIFICATION_ID, monitorNotification(stationId)) }.isSuccess
         if (!promoted) {
-            stopFromUserAction(stationId)
+            isRunning = false
+            stopMonitoring()
             return START_NOT_STICKY
         }
         isRunning = true
@@ -74,8 +78,8 @@ class ChatMentionMonitorService : Service() {
             while (isActive && monitor.refresh(stationId)) {
                 delay(POLL_INTERVAL_MILLIS)
             }
-            if (container.communityNotificationRepository.observeSettings().first().foregroundMonitorEnabled(stationId)) {
-                container.communityNotificationRepository.setForegroundChatMonitorEnabled(stationId, false)
+            monitor.stopReason?.let { reason ->
+                container.communityNotificationRepository.stopForegroundChatMonitor(stationId, reason)
             }
             stopMonitoring()
         }
@@ -172,8 +176,14 @@ internal class ForegroundChatMentionMonitor(
     private val safety: CommunitySafetyRepository,
     private val notifications: CommunityNotificationRepository,
     private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val notificationsBlocked: () -> Boolean = { false },
 ) {
     private var sessionCheckedAt: Long? = null
+    private var refreshed = false
+
+    /** Why the monitor can no longer work, once [refresh] has said to stop. Null when the user turned it off. */
+    var stopReason: ForegroundMonitorStopReason? = null
+        private set
 
     suspend fun refresh(stationId: StationId): Boolean {
         val canonicalStationId = stationId.canonicalized()
@@ -184,7 +194,11 @@ internal class ForegroundChatMentionMonitor(
         ) return false
 
         val communitySafety = safety.observeSafety().first()
-        if (!communitySafety.canViewCommunityContent) return false
+        if (!communitySafety.canViewCommunityContent) return stopBecause(ForegroundMonitorStopReason.CommunityContentHidden)
+
+        // Not on the first pass: turning the monitor on is what asks for the notification permission.
+        if (refreshed && notificationsBlocked()) return stopBecause(ForegroundMonitorStopReason.NotificationsBlocked)
+        refreshed = true
 
         auth.restoreSession(canonicalStationId)
         // The chat is read without the session, so only asking the station shows that it has ended the sign-in.
@@ -196,7 +210,13 @@ internal class ForegroundChatMentionMonitor(
         }
         val authState = auth.observeAuth(canonicalStationId).first()
         val displayName = authState.displayName
-        if (authState.status != AuthStatus.SignedIn || displayName.isNullOrBlank()) return false
+        when (authState.status) {
+            // A sign-in still under way says nothing yet; the next pass asks again.
+            AuthStatus.Restoring, AuthStatus.LoadingChallenge, AuthStatus.SigningIn -> return true
+            AuthStatus.SignedIn -> Unit
+            else -> return stopBecause(ForegroundMonitorStopReason.SignedOut)
+        }
+        if (displayName.isNullOrBlank()) return stopBecause(ForegroundMonitorStopReason.SignedOut)
 
         chat.refresh(canonicalStationId)
         val chatState = chat.observeCachedChat(canonicalStationId).first()
@@ -217,15 +237,13 @@ internal class ForegroundChatMentionMonitor(
         }
         return true
     }
+
+    private fun stopBecause(reason: ForegroundMonitorStopReason): Boolean {
+        stopReason = reason
+        return false
+    }
 }
 
 private const val SESSION_CHECK_INTERVAL_MILLIS = 10 * 60_000L
 
-private fun stationLabel(stationId: StationId): String = when (stationId.canonicalized().value) {
-    "sst" -> "StreamingSoundtracks.com"
-    "1980s" -> "80s.FM"
-    "afm" -> "Adagio.FM"
-    "dfm" -> "Death.FM"
-    "efm" -> "Entranced.FM"
-    else -> "Station chat"
-}
+internal fun stationLabel(stationId: StationId): String = stationCatalogName(stationId) ?: "Station chat"

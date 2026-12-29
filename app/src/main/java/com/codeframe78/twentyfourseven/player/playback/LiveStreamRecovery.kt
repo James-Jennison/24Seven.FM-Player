@@ -25,6 +25,14 @@ internal interface LivePlayer {
     fun release()
 }
 
+/** Keeps the CPU running while a reconnect is pending, so its timer is not stretched by the screen being off. */
+internal interface ReconnectWakeLock {
+    /** Holds the CPU for at most [millis]; a new call replaces the earlier limit. */
+    fun keepAwake(millis: Long)
+
+    fun allowSleep()
+}
+
 /**
  * Keeps live radio going for whoever started it: the app, Android Auto, the notification or a headset. It runs in
  * the playback service and follows the player's own `playWhenReady`, so a pause or Stop from any of them ends it.
@@ -38,6 +46,8 @@ internal class LiveStreamRecovery(
     private val schedule: (delayMillis: Long, action: () -> Unit) -> (() -> Unit),
     private val elapsedRealtimeMillis: () -> Long,
     private val isOtherAudioActive: () -> Boolean,
+    private val isCallActive: () -> Boolean,
+    private val wakeLock: ReconnectWakeLock,
     private val onPhaseChanged: () -> Unit,
 ) {
     var phase: RecoveryPhase = RecoveryPhase.None
@@ -52,6 +62,7 @@ internal class LiveStreamRecovery(
     private var playingSince: Long? = null
     private var interruptedSince: Long? = null
     private var suppressedSince: Long? = null
+    private var callHeldSince: Long? = null
 
     /** The stream ended or raised an error. A live stream has no end, so an end is a dropped connection. */
     fun onStreamFailure(recoverable: Boolean) {
@@ -60,11 +71,13 @@ internal class LiveStreamRecovery(
         if (!recoverable) {
             streamFailed = false
             network.cancel()
+            wakeLock.allowSleep()
             setPhase(RecoveryPhase.None)
             return
         }
         streamFailed = true
         if (!player.playWhenReady) {
+            wakeLock.allowSleep()
             setPhase(RecoveryPhase.None)
             return
         }
@@ -77,6 +90,7 @@ internal class LiveStreamRecovery(
         if (!streamFailed || !player.playWhenReady) return
         if (!isUsable) {
             cancelRetry()
+            wakeLock.allowSleep()
             network.onPlaybackError(shouldResume = true)
             setPhase(RecoveryPhase.WaitingForNetwork)
         } else if (waitingEnded || (restored && phase == RecoveryPhase.Failed)) {
@@ -92,6 +106,8 @@ internal class LiveStreamRecovery(
             network.cancel()
             playingSince = null
             suppressedSince = null
+            callHeldSince = null
+            wakeLock.allowSleep()
             interruptedSince = elapsedRealtimeMillis()
             setPhase(RecoveryPhase.None)
             return
@@ -122,12 +138,16 @@ internal class LiveStreamRecovery(
         streamFailed = false
         isStopped = false
         interruptedSince = null
+        // A new connection cannot be behind the broadcast, so an earlier interruption no longer matters.
+        suppressedSince = null
         setPhase(RecoveryPhase.None)
     }
 
     fun onPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) {
             streamFailed = false
+            callHeldSince = null
+            wakeLock.allowSleep()
             if (playingSince == null) playingSince = elapsedRealtimeMillis()
         } else {
             noteStablePlayback()
@@ -143,10 +163,15 @@ internal class LiveStreamRecovery(
 
     fun onStationChanged() {
         reset()
+        // A paused player buffers the newly chosen station at once, and that audio ages like any other pause.
+        if (!player.playWhenReady) interruptedSince = elapsedRealtimeMillis()
         setPhase(RecoveryPhase.None)
     }
 
-    fun release() = cancelRetry()
+    fun release() {
+        cancelRetry()
+        wakeLock.allowSleep()
+    }
 
     private fun reset() {
         cancelRetry()
@@ -155,6 +180,8 @@ internal class LiveStreamRecovery(
         playingSince = null
         interruptedSince = null
         suppressedSince = null
+        callHeldSince = null
+        wakeLock.allowSleep()
     }
 
     /** Audio that held for a while earns a fresh set of retries; a stream that drops at once does not. */
@@ -177,22 +204,34 @@ internal class LiveStreamRecovery(
 
     private fun retryLater() {
         if (network.onPlaybackError(shouldResume = true)) {
+            wakeLock.allowSleep()
             setPhase(RecoveryPhase.WaitingForNetwork)
             return
         }
         val delayMillis = network.nextRetryDelayMillis()
         if (delayMillis == null) {
             if (!player.isIdle) player.release()
+            wakeLock.allowSleep()
             setPhase(RecoveryPhase.Failed)
             return
         }
         setPhase(RecoveryPhase.Reconnecting)
+        wakeLock.keepAwake(delayMillis + CONNECT_AWAKE_MILLIS)
         cancelScheduled = schedule(delayMillis) { retryNow() }
     }
 
     private fun retryNow() {
         cancelRetry()
-        if (!player.playWhenReady) return
+        if (!player.playWhenReady) {
+            wakeLock.allowSleep()
+            return
+        }
+        // A call is waited out without using up retries, since no connection is tried.
+        if (isCallActive()) {
+            holdForCall()
+            return
+        }
+        callHeldSince = null
         // The player holds no audio focus while it waits, so it must not take over from something started since.
         if (isOtherAudioActive()) {
             retryLater()
@@ -201,11 +240,29 @@ internal class LiveStreamRecovery(
         reconnect()
     }
 
+    private fun holdForCall() {
+        setPhase(RecoveryPhase.Reconnecting)
+        val now = elapsedRealtimeMillis()
+        val since = callHeldSince ?: now.also { callHeldSince = it }
+        // A very long call is still checked on, but no longer keeps the device awake to do it.
+        if (now - since < CALL_HOLD_AWAKE_LIMIT_MILLIS) {
+            wakeLock.keepAwake(CALL_HOLD_MILLIS + CONNECT_AWAKE_MILLIS)
+        } else {
+            wakeLock.allowSleep()
+        }
+        cancelScheduled = schedule(CALL_HOLD_MILLIS) { retryNow() }
+    }
+
     private fun reconnect() {
         cancelScheduled = null
-        if (!player.playWhenReady) return
+        if (!player.playWhenReady) {
+            wakeLock.allowSleep()
+            return
+        }
         streamFailed = false
         setPhase(RecoveryPhase.Reconnecting)
+        // Held until audio plays again, and never longer than a connection needs.
+        wakeLock.keepAwake(CONNECT_AWAKE_MILLIS)
         player.reconnect()
         setPhase(RecoveryPhase.None)
     }
@@ -224,6 +281,9 @@ internal class LiveStreamRecovery(
     companion object {
         const val STABLE_PLAYBACK_MILLIS = 30_000L
         const val STALE_AFTER_MILLIS = 5_000L
+        const val CONNECT_AWAKE_MILLIS = 30_000L
+        const val CALL_HOLD_MILLIS = 15_000L
+        const val CALL_HOLD_AWAKE_LIMIT_MILLIS = 30 * 60_000L
     }
 }
 

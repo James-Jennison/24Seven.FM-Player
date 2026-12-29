@@ -13,6 +13,9 @@ class LiveStreamRecoveryTest {
         var reconnects = 0
         var releases = 0
         var otherAudio = false
+        var callActive = false
+        var awakeUntil: Long? = null
+        val awake get() = awakeUntil?.let { it > now } == true
         var now = 0L
         private val tasks = mutableListOf<Pair<Long, () -> Unit>>()
 
@@ -27,6 +30,16 @@ class LiveStreamRecoveryTest {
             },
             elapsedRealtimeMillis = { now },
             isOtherAudioActive = { otherAudio },
+            isCallActive = { callActive },
+            wakeLock = object : ReconnectWakeLock {
+                override fun keepAwake(millis: Long) {
+                    awakeUntil = now + millis
+                }
+
+                override fun allowSleep() {
+                    awakeUntil = null
+                }
+            },
             onPhaseChanged = {},
         )
 
@@ -250,6 +263,120 @@ class LiveStreamRecoveryTest {
 
         harness.otherAudio = false
         harness.runNext()
+        assertEquals(1, harness.reconnects)
+    }
+
+    @Test
+    fun `a long call is waited out without using up the retries`() {
+        val harness = Harness()
+        harness.fail()
+        harness.callActive = true
+
+        repeat(200) { harness.runNext() }
+
+        assertEquals(0, harness.releases)
+        assertEquals(0, harness.reconnects)
+        assertEquals(1, harness.pending)
+        assertEquals(RecoveryPhase.Reconnecting, harness.recovery.phase)
+
+        harness.callActive = false
+        harness.runNext()
+        assertEquals(1, harness.reconnects)
+    }
+
+    @Test
+    fun `the device is kept awake until the retry has connected`() {
+        val harness = Harness()
+
+        harness.fail()
+        assertEquals(harness.nextDelay + LiveStreamRecovery.CONNECT_AWAKE_MILLIS, harness.awakeUntil!! - harness.now)
+
+        harness.runNext()
+        assertTrue(harness.awake)
+        harness.recovery.onPlayingChanged(true)
+        assertEquals(null, harness.awakeUntil)
+    }
+
+    @Test
+    fun `pause, stop, a lost network, giving up and release all let the device sleep`() {
+        fun failing() = Harness().also { it.fail(); assertTrue(it.awake) }
+
+        failing().let {
+            it.playWhenReady = false
+            it.recovery.onPlayWhenReadyChanged(false)
+            assertEquals(null, it.awakeUntil)
+        }
+        failing().let { it.recovery.onStopped(); assertEquals(null, it.awakeUntil) }
+        failing().let { it.recovery.onNetworkStateChanged(false); assertEquals(null, it.awakeUntil) }
+        failing().let { it.recovery.release(); assertEquals(null, it.awakeUntil) }
+        failing().let {
+            while (it.pending > 0) {
+                it.runNext()
+                it.fail()
+            }
+            assertEquals(RecoveryPhase.Failed, it.recovery.phase)
+            assertEquals(null, it.awakeUntil)
+        }
+    }
+
+    @Test
+    fun `a call that outlasts the limit no longer keeps the device awake`() {
+        val harness = Harness()
+        harness.fail()
+        harness.callActive = true
+
+        harness.runNext()
+        assertTrue(harness.awake)
+        while (harness.now < LiveStreamRecovery.CALL_HOLD_AWAKE_LIMIT_MILLIS + 60_000L) harness.runNext()
+
+        assertEquals(null, harness.awakeUntil)
+        assertEquals(1, harness.pending)
+    }
+
+    @Test
+    fun `play after changing station while paused reopens the stream`() {
+        val harness = Harness()
+        harness.isIdle = false
+        harness.playWhenReady = false
+        harness.recovery.onPlayWhenReadyChanged(false)
+        harness.recovery.onStationChanged()
+
+        harness.now += LiveStreamRecovery.STALE_AFTER_MILLIS
+        harness.playWhenReady = true
+        harness.recovery.onPlayWhenReadyChanged(true)
+        harness.runNext()
+
+        assertEquals(1, harness.reconnects)
+    }
+
+    @Test
+    fun `play right after changing station while paused does not reopen it`() {
+        val harness = Harness()
+        harness.isIdle = false
+        harness.playWhenReady = false
+        harness.recovery.onPlayWhenReadyChanged(false)
+        harness.now += 60_000L
+        harness.recovery.onStationChanged()
+
+        harness.now += 500L
+        harness.playWhenReady = true
+        harness.recovery.onPlayWhenReadyChanged(true)
+
+        assertEquals(0, harness.pending)
+    }
+
+    @Test
+    fun `the stream is opened once when it dropped during a call`() {
+        val harness = Harness()
+        harness.isIdle = false
+        harness.recovery.onSuppressionChanged(true)
+        harness.now += 10_000L
+        harness.fail()
+        harness.runNext()
+
+        harness.recovery.onSuppressionChanged(false)
+
+        assertEquals(0, harness.pending)
         assertEquals(1, harness.reconnects)
     }
 }

@@ -225,6 +225,7 @@ internal fun PrivateMessagesSection(
     val station = state.selectedStation ?: return
     val messages = state.privateMessages
     when {
+        state.auth.isCheckingSignIn -> Text(CHECKING_SIGN_IN, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.auth?.status != AuthStatus.SignedIn -> Text(
             "Sign in to ${station.shortName} from the More tab to read your private messages.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,

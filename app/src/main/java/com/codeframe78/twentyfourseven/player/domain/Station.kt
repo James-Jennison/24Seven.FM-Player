@@ -100,3 +100,14 @@ data class Station(
     val capabilities: StationCapabilities = StationCapabilities(),
     val secondaryPages: List<StationPage> = emptyList(),
 )
+
+/** Each station's name as the app lists it, for places that only know the station's id. */
+private val STATION_CATALOG_NAMES = mapOf(
+    StationId("sst") to "StreamingSoundtracks.com",
+    StationId("1980s") to "1980s.FM",
+    StationId("afm") to "Adagio.FM",
+    StationId("dfm") to "Death.FM",
+    StationId("efm") to "Entranced.FM",
+)
+
+fun stationCatalogName(stationId: StationId): String? = STATION_CATALOG_NAMES[stationId.canonicalized()]

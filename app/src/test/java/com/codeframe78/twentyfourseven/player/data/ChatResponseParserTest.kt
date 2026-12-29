@@ -146,6 +146,26 @@ class ChatResponseParserTest {
     }
 
     @Test
+    fun `the typed horns alias is confirmed however the station shows it`() {
+        val horns = """<img src="/modules/ClearChat/common/station-smilies/assets/hands/clean-skeleton-horns.svg" alt="m/">"""
+        val rows = parser.parse(
+            """
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">rock $horns</span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">$horns</span></div>
+                <div class="msg-row"><span class="nick">MorG: </span><span class="say">rock \m/</span></div>
+            """.trimIndent(),
+            "https://death.fm/modules/ClearChat/block-files/view.php",
+        )
+
+        assertTrue(rows[0].confirmsSubmission("rock \\m/"))
+        assertTrue(rows[1].confirmsSubmission("\\m/"))
+        assertTrue(rows[1].confirmsSubmission("-handr-"))
+        assertTrue(rows[2].confirmsSubmission("rock \\m/"))
+        assertFalse(rows[1].confirmsSubmission("other \\m/"))
+        assertFalse(rows[1].confirmsSubmission("-smile-"))
+    }
+
+    @Test
     fun `a picture only message is confirmed by its own pictures, not by any picture only row`() {
         val rows = parser.parse(
             """

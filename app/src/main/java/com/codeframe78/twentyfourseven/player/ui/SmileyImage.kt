@@ -29,6 +29,7 @@ import coil3.compose.AsyncImage
 import com.caverock.androidsvg.SVG
 import com.codeframe78.twentyfourseven.player.data.SmileyStore
 import com.codeframe78.twentyfourseven.player.data.SmileySvgSource
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 /** Draws one prepared SVG with AndroidSVG, which the platform's image decoders cannot do. */
@@ -52,8 +53,11 @@ internal val LocalSmileyStore = staticCompositionLocalOf<SmileyStore<ImageBitmap
 
 private const val MAX_SMILEY_PIXELS = 192
 
-/** Moving smileys keep many pictures, so each is drawn smaller than a still one may be. */
-private const val MAX_MOVING_PIXELS = 80
+/**
+ * Moving smileys keep many pictures, so each picture's area is limited (40 KB as a bitmap). Wide ones stay at the size
+ * they are shown.
+ */
+internal const val MAX_MOVING_AREA = 10_000
 
 internal fun isSvgAddress(url: String): Boolean =
     url.substringBefore('#').substringBefore('?').endsWith(".svg", ignoreCase = true)
@@ -61,6 +65,11 @@ internal fun isSvgAddress(url: String): Boolean =
 private fun IntSize.within(limit: Int): IntSize {
     val scale = minOf(1f, limit.toFloat() / maxOf(width, height, 1))
     return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+}
+
+internal fun movingSmileySize(size: IntSize): IntSize {
+    val scale = minOf(1f, sqrt(MAX_MOVING_AREA.toFloat() / maxOf(1f, size.width.toFloat() * size.height)))
+    return IntSize((size.width * scale).toInt().coerceAtLeast(1), (size.height * scale).toInt().coerceAtLeast(1))
 }
 
 /**
@@ -102,7 +111,7 @@ internal fun SmileyImage(
         }
         // Restarted each time the app comes back, which also picks up a changed animation setting.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val moving = size.within(MAX_MOVING_PIXELS)
+            val moving = movingSmileySize(size)
             val animation = if (ValueAnimator.areAnimatorsEnabled()) {
                 store.animation(url, moving.width, moving.height)
             } else {

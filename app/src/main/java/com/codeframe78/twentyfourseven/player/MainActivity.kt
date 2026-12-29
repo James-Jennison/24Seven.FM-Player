@@ -203,7 +203,7 @@ class MainActivity : AppCompatActivity() {
             }
             // Returning to the app is a moment to learn about new private messages.
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.refreshUnreadPrivateMessages() }
-            // A restart, update or force stop ends the closed-app monitor; its switch must then read Off.
+            // A force stop, or a start Android refused, leaves the closed-app monitor stopped though it is on.
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.reconcileChatMonitor() }
             val chatStationId = requestedChatStationId.collectAsStateWithLifecycle().value
             val appGuideState = container.appGuideRepository.state.collectAsStateWithLifecycle().value

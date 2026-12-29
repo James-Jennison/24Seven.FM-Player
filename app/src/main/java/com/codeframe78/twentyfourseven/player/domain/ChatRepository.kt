@@ -93,6 +93,12 @@ interface ChatRepository {
 
     suspend fun sendMessage(stationId: StationId, message: String)
 
+    /**
+     * Forgets the outcome of earlier sends after the account changed. With [keepUnconfirmed], a send the station has
+     * not confirmed keeps its warning and lock, because its text is still in the composer.
+     */
+    fun clearSendState(stationId: StationId, keepUnconfirmed: Boolean = false) = Unit
+
     /** Loads the station's smiley catalog into the state; a no-op while a catalog is cached or loading. */
     suspend fun loadEmoticons(stationId: StationId)
 }
