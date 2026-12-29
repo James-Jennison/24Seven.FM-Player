@@ -449,6 +449,59 @@ class PollingChatRepositoryTest {
         assertEquals(1, remote.sendCalls)
     }
 
+    @Test
+    fun `a send forgotten while in flight does not report its success to the next account`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = repository(FakeRemote(sendGate = gate)) { testScheduler.currentTime }
+        val send = launch { repository.sendMessage(stationId, "Hello") }
+        runCurrent()
+
+        repository.clearSendState(stationId)
+        gate.complete(Unit)
+        send.join()
+
+        val state = repository.observeCachedChat(stationId).first()
+        assertEquals(null, state.lastSent)
+        assertEquals("Hello", state.messages.single().messageText)
+        assertFalse(state.isSending)
+    }
+
+    @Test
+    fun `a send leaves a smiley catalog load in progress alone`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val remote = FakeRemote(catalogGate = gate)
+        val repository = repository(remote) { testScheduler.currentTime }
+        val load = launch { repository.loadEmoticons(stationId) }
+        runCurrent()
+
+        repository.sendMessage(stationId, "Hello")
+        val stillLoading = repository.observeCachedChat(stationId).first().isLoadingEmoticons
+        val again = launch { repository.loadEmoticons(stationId) }
+        runCurrent()
+        val catalogCalls = remote.catalogCalls
+
+        // Released before the assertions: a catalog read cannot be cancelled, so a failure would otherwise hang.
+        gate.complete(Unit)
+        load.join()
+        again.join()
+        assertTrue(stillLoading)
+        assertEquals(1, catalogCalls)
+        assertEquals(catalog, repository.observeCachedChat(stationId).first().emoticons)
+    }
+
+    @Test
+    fun `a send keeps the smiley catalog failure on screen`() = runTest {
+        val repository = repository(FakeRemote(catalogFails = true)) { testScheduler.currentTime }
+        repository.loadEmoticons(stationId)
+
+        repository.sendMessage(stationId, "Hello")
+
+        assertEquals(
+            "The station's smilies could not be loaded.",
+            repository.observeCachedChat(stationId).first().emoticonsErrorMessage,
+        )
+    }
+
     private fun repository(remote: ChatRemoteDataSource, now: () -> Long) = PollingChatRepository(
         remote = remote,
         elapsedRealtimeMillis = now,
@@ -461,6 +514,7 @@ class PollingChatRepositoryTest {
         private val sendGate: CompletableDeferred<Unit>? = null,
         /** The real source reads on another dispatcher, so a cancelled caller loses what it returns. */
         private val sendDispatcher: CoroutineDispatcher? = null,
+        private val catalogGate: CompletableDeferred<Unit>? = null,
     ) : ChatRemoteDataSource {
         var fetchFails = false
         var messages: List<ChatMessage> = emptyList()
@@ -471,6 +525,7 @@ class PollingChatRepositoryTest {
 
         override suspend fun fetchEmoticons(stationId: StationId): ChatEmoticonCatalog {
             catalogCalls++
+            catalogGate?.await()
             if (catalogFails) throw java.io.IOException("offline")
             return catalog
         }

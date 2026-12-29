@@ -154,14 +154,18 @@ class PollingChatRepository internal constructor(
                     .onSuccess { messages ->
                         lastAttempts[stationId] = elapsedRealtimeMillis()
                         failedReads -= stationId
+                        val forgotten = forgottenSends[stationId] != generation
                         state.update {
-                            ChatState(
-                                stationId,
-                                ChatLoadStatus.Ready,
-                                messages,
-                                emoticons = it.emoticons,
+                            it.copy(
+                                status = ChatLoadStatus.Ready,
+                                messages = messages,
+                                errorMessage = null,
+                                isSending = false,
+                                sendErrorMessage = null,
+                                refreshNotice = null,
+                                isAwaitingSendCheck = false,
                                 lastUpdatedAtEpochMillis = wallClockMillis(),
-                                lastSent = it.nextSent(value),
+                                lastSent = if (forgotten) it.lastSent else it.nextSent(value),
                             )
                         }
                     }
