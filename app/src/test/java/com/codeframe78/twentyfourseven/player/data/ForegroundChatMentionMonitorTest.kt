@@ -89,15 +89,17 @@ class ForegroundChatMentionMonitorTest {
         val sst = StationId("sst")
         val dfm = StationId("dfm")
         val auth = FakeAuthRepository(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+        val notifications = FakeNotifications(sst)
         val monitor = ForegroundChatMentionMonitor(
             FakeChatRepository(ChatState(sst, ChatLoadStatus.Ready)),
             auth,
             FakeSafetyRepository(visibleSafety()),
-            FakeNotifications(sst, dfm),
+            notifications,
             elapsedRealtimeMillis = { 0L },
         )
         assertTrue(monitor.refresh(sst))
 
+        notifications.switchMonitorTo(dfm)
         auth.stationEndsSession = true
         assertFalse(monitor.refresh(dfm))
         assertEquals(2, auth.verifications)
@@ -227,18 +229,21 @@ class ForegroundChatMentionMonitorTest {
         override fun dismissReport() = Unit
     }
 
-    private class FakeNotifications(
-        stationId: StationId,
-        switchedTo: StationId? = null,
-        monitorEnabled: Boolean = true,
-    ) : CommunityNotificationRepository {
-        private val settings = CommunityNotificationState(
-            chatMentionStationIds = setOfNotNull(stationId, switchedTo),
-            foregroundMonitorStationId = if (monitorEnabled) switchedTo ?: stationId else null,
+    private class FakeNotifications(stationId: StationId, monitorEnabled: Boolean = true) : CommunityNotificationRepository {
+        private var settings = CommunityNotificationState(
+            chatMentionStationIds = setOf(stationId),
+            foregroundMonitorStationId = if (monitorEnabled) stationId else null,
         )
         val snapshots = mutableListOf<ChatMentionSnapshot>()
 
         override fun observeSettings(): Flow<CommunityNotificationState> = flowOf(settings)
+
+        fun switchMonitorTo(stationId: StationId) {
+            settings = CommunityNotificationState(
+                chatMentionStationIds = settings.chatMentionStationIds + stationId,
+                foregroundMonitorStationId = stationId,
+            )
+        }
 
         override suspend fun setChatMentionsEnabled(stationId: StationId, enabled: Boolean) = Unit
 
