@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.ChatLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.ChatRepository
 import com.codeframe78.twentyfourseven.player.domain.ChatState
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -108,14 +109,9 @@ class PollingChatRepository internal constructor(
                         lastAttempts[stationId] = elapsedRealtimeMillis()
                         state.update { ChatState(stationId, ChatLoadStatus.Ready, messages, emoticons = it.emoticons) }
                     }
-                    .onFailure {
-                        state.update {
-                            it.copy(
-                                isSending = false,
-                                sendErrorMessage =
-                                    "Message could not be sent. Confirm that you are signed in to this station.",
-                            )
-                        }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        state.update { it.copy(isSending = false, sendErrorMessage = error.toChatSendMessage()) }
                     }
             }
         } finally {
@@ -139,6 +135,14 @@ class PollingChatRepository internal constructor(
                     it.copy(isLoadingEmoticons = false, emoticonsErrorMessage = "The station's smilies could not be loaded.")
                 }
             }
+    }
+
+    private fun Throwable.toChatSendMessage(): String = when (this) {
+        is ChatSendException.NotSignedIn ->
+            "Not sent: the station says you are signed out. Sign in again from More, then send it again."
+        is ChatSendException.NotConfirmed ->
+            "The station did not confirm this message. Check the chat before you send it again."
+        else -> "Not sent: the station's chat page could not be read. Your message is still here; try again."
     }
 
     private fun state(stationId: StationId): MutableStateFlow<ChatState> =

@@ -20,6 +20,9 @@ internal class ChatPostFormParser {
         val source = frames.single().absUrl("src")
         val uri = URI(source)
         val expected = URI(origin)
+        if (uri.host.equals(expected.host, ignoreCase = true) && uri.path == SIGNED_OUT_PATH) {
+            throw ChatSendException.NotSignedIn()
+        }
         if (
             uri.scheme != "https" ||
             !uri.host.equals(expected.host, ignoreCase = true) ||
@@ -50,5 +53,8 @@ internal class ChatPostFormParser {
 
     internal companion object {
         const val POST_PATH = "/modules/ClearChat/block-files/input.php"
+
+        /** What the station puts in the same frame for a visitor it does not recognise as signed in. */
+        const val SIGNED_OUT_PATH = "/modules/ClearChat/block-files/login.php"
     }
 }

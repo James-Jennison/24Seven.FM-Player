@@ -19,12 +19,25 @@ internal interface ChatRemoteDataSource {
     suspend fun fetchEmoticons(stationId: StationId): ChatEmoticonCatalog
 }
 
+/** Why a chat message was not sent, so the composer can say what happened instead of always blaming the sign-in. */
+internal sealed class ChatSendException(message: String, cause: Throwable? = null) : IOException(message, cause) {
+    /** No saved session, or the station answered with its signed-out chat form. Nothing was posted. */
+    class NotSignedIn : ChatSendException("Station sign-in is required")
+
+    /** The station's page could not be loaded or read, before anything was posted. */
+    class NotPosted(cause: Throwable) : ChatSendException("Station chat form was unavailable", cause)
+
+    /** The post was made, or may have been, but the station's chat did not show it. Sending again could repeat it. */
+    class NotConfirmed(cause: Throwable? = null) : ChatSendException("Station did not confirm the message", cause)
+}
+
 internal class StationChatRemoteDataSource(
     private val sessionStore: AuthSessionStore = InMemoryAuthSessionStore(),
     private val responseParser: ChatResponseParser = ChatResponseParser(),
     private val postFormParser: ChatPostFormParser = ChatPostFormParser(),
     private val catalogParser: ChatEmoticonCatalogParser = ChatEmoticonCatalogParser(),
     private val sessions: StationAuthSessionCoordinator = StationAuthSessionCoordinator(sessionStore),
+    private val connectionFactory: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
 ) : ChatRemoteDataSource {
     override suspend fun fetch(stationId: StationId): List<ChatMessage> = withContext(Dispatchers.IO) {
         val origin = origin(stationId)
@@ -41,31 +54,42 @@ internal class StationChatRemoteDataSource(
             require(StandardCharsets.ISO_8859_1.newEncoder().canEncode(message))
             val origin = origin(stationId)
             val manager = authenticatedCookieManager(stationId, origin)
-            val credentials = postFormParser.parse(
-                request(stationId, URI(origin), manager),
-                origin,
-            )
+            val credentials = try {
+                postFormParser.parse(
+                    request(stationId, URI(origin), manager, maxCharacters = MAX_HOME_PAGE_CHARACTERS),
+                    origin,
+                )
+            } catch (error: ChatSendException) {
+                throw error
+            } catch (error: IOException) {
+                throw ChatSendException.NotPosted(error)
+            }
             val query = listOf(
                 "comment" to message,
                 "submit" to "Say",
                 "username" to credentials.username,
                 "userpw" to credentials.token,
             ).joinToString("&") { (name, value) -> "${encode(name)}=${encode(value)}" }
-            request(
-                stationId,
-                URI(origin).resolve("${ChatPostFormParser.POST_PATH}?$query"),
-                manager,
-            )
-            val messages = responseParser.parse(
-                request(stationId, URI(origin).resolve(VIEW_PATH), cookieManager = null),
-                URI(origin).resolve(VIEW_PATH).toString(),
-            )
+            // From here the station may already hold the message, so no failure is reported as "not sent".
+            val messages = try {
+                request(
+                    stationId,
+                    URI(origin).resolve("${ChatPostFormParser.POST_PATH}?$query"),
+                    manager,
+                )
+                responseParser.parse(
+                    request(stationId, URI(origin).resolve(VIEW_PATH), cookieManager = null),
+                    URI(origin).resolve(VIEW_PATH).toString(),
+                )
+            } catch (error: IOException) {
+                throw ChatSendException.NotConfirmed(error)
+            }
             if (messages.none {
                     it.authorDisplayName.equals(credentials.username, ignoreCase = true) &&
                         it.confirmsSubmission(message)
                 }
             ) {
-                throw IOException("Station did not confirm the message")
+                throw ChatSendException.NotConfirmed()
             }
             messages
         }
@@ -80,7 +104,7 @@ internal class StationChatRemoteDataSource(
 
     private fun authenticatedCookieManager(stationId: StationId, origin: String): CookieManager {
         return sessions.cookieManager(stationId, origin).also { manager ->
-            if (manager.cookieStore.cookies.isEmpty()) throw IOException("Station sign-in is required")
+            if (manager.cookieStore.cookies.isEmpty()) throw ChatSendException.NotSignedIn()
         }
     }
 
@@ -91,7 +115,7 @@ internal class StationChatRemoteDataSource(
         maxCharacters: Int = MAX_RESPONSE_CHARACTERS,
     ): String {
         requireSameOrigin(stationId, uri)
-        val connection = uri.toURL().openConnection() as HttpURLConnection
+        val connection = connectionFactory(uri)
         return try {
             connection.connectTimeout = REQUEST_TIMEOUT_MILLIS
             connection.readTimeout = REQUEST_TIMEOUT_MILLIS
@@ -137,7 +161,10 @@ internal class StationChatRemoteDataSource(
         const val MAX_CATALOG_CHARACTERS = 512_000
         const val USER_AGENT = "24Seven.FM-Player/0.1 (Android; official non-commercial client)"
         const val REQUEST_TIMEOUT_MILLIS = 10_000
-        const val MAX_RESPONSE_CHARACTERS = 128_000
+        const val MAX_RESPONSE_CHARACTERS = 512_000
+
+        /** The chat form sits on the station's home page: 133,410 to 194,596 characters on December 29, 2026. */
+        const val MAX_HOME_PAGE_CHARACTERS = 2_000_000
         const val MAX_MESSAGE_CHARACTERS = 255
         val ORIGINS = mapOf(
             StationId("sst") to "https://streamingsoundtracks.com/",
