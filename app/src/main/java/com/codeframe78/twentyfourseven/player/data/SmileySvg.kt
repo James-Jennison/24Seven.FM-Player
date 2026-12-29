@@ -51,14 +51,17 @@ internal object SmileySvg {
         root.getElementsByClass("poster").forEach { it.remove() }
 
         val styles = root.getElementsByTag("style")
-        val css = styles.joinToString("\n") { it.wholeText() + it.data() }.replace(COMMENT, "")
+        val css = styles.joinToString("\n") { it.styleText() }.replace(COMMENT, "")
         styles.forEach { style ->
-            val plain = plainRules((style.wholeText() + style.data()).replace(COMMENT, ""))
+            val plain = plainRules(style.styleText().replace(COMMENT, ""))
             if (plain.isEmpty()) style.remove() else style.text(plain)
         }
         pruneDefinitions(root)
         return Prepared(document, css, isStill)
     }
+
+    /** A CDATA section counts as both text and data, so only one of the two is read. */
+    private fun Element.styleText(): String = wholeText().ifEmpty { data() }
 
     /** `selector { body }` pairs at the top level, with braces counted so that at-rules stay whole. */
     fun rules(css: String): List<Pair<String, String>> {
@@ -117,7 +120,7 @@ internal object SmileySvg {
         }
         fun scan(element: Element) {
             element.attributes().forEach { follow(it.value) }
-            if (element.tagName() == "style") follow(element.wholeText() + element.data())
+            if (element.tagName() == "style") follow(element.styleText())
             element.children().forEach { if (it.tagName() != "defs") scan(it) }
         }
         scan(root)
