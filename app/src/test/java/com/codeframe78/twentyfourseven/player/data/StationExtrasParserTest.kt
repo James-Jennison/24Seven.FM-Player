@@ -182,12 +182,15 @@ class StationExtrasParserTest {
 
     @Test
     fun `a story listing a hundred and twenty albums is kept to the last one`() {
-        val albums = (1..120).joinToString("") { "<li>Composer of a fairly long name - 2026 - Album title number $it (Original Score)</li>" }
+        val albums = (1..120).joinToString("") {
+            "<div class=\"news-home-album-copy\">Composer of a fairly long name - 2026 - Album title number $it (Original Score)</div>"
+        }
         val html = "<article class=\"news-story\"><header><h2><a href=\"/modules.php?name=News&amp;file=article&amp;sid=1\">Update</a></h2></header>" +
-            "<div class=\"news-story-body\"><ul>$albums</ul></div></article>"
+            "<div class=\"news-story-body\">$albums</div></article>"
 
         val story = parser.parseNews(html, origin).single()
 
+        assertTrue(story.body.length > 8_000)
         assertTrue(story.body.contains("Album title number 120 "))
     }
 }
