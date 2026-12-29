@@ -57,10 +57,19 @@ class RadioPlaybackService : MediaLibraryService() {
         AutomotiveMediaCatalog(stationRepository.availableStations())
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var artworkJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var sleepTimerButtonVisible = false
-    private var activeNowPlaying: NowPlayingState? = null
+    private val liveTrack by lazy {
+        LiveTrackSession(
+            scope = serviceScope,
+            details = nowPlayingDetails,
+            isStillPlaying = { stationId -> player.currentMediaItem?.stationId() == stationId },
+            onUpdate = { nowPlaying ->
+                updateSessionMetadata(nowPlaying)
+                nowPlayingPublisher.publish(nowPlaying)
+            },
+        )
+    }
     private var activeMediaId: String? = null
     private val sleepTimerPreferences by lazy {
         getSharedPreferences(SLEEP_TIMER_PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -89,9 +98,11 @@ class RadioPlaybackService : MediaLibraryService() {
     private val metadataListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val incomingMediaId = mediaItem?.mediaId
-            if (!shouldClearNowPlaying(activeMediaId, incomingMediaId)) return
-            artworkJob?.cancel()
-            activeNowPlaying = null
+            if (!shouldClearNowPlaying(activeMediaId, incomingMediaId)) {
+                liveTrack.reapply()
+                return
+            }
+            liveTrack.clear()
             activeMediaId = incomingMediaId
             nowPlayingPublisher.clear(mediaItem?.stationId())
             upNextJob?.cancel()
@@ -101,21 +112,11 @@ class RadioPlaybackService : MediaLibraryService() {
         override fun onMetadata(metadata: Metadata) {
             val stationId = player.currentMediaItem?.stationId() ?: return
             val nowPlaying = metadata.toNowPlayingState(stationId) ?: return
-            if (activeNowPlaying?.stationId == stationId && activeNowPlaying?.displayTitle == nowPlaying.displayTitle) return
-            artworkJob?.cancel()
+            // Set first: showing the track replaces the media item, which reports a transition. A repeated title
+            // is for the item already recorded here.
             activeMediaId = player.currentMediaItem?.mediaId
-            activeNowPlaying = nowPlaying
-            updateSessionMetadata(nowPlaying)
-            nowPlayingPublisher.publish(nowPlaying)
+            if (!liveTrack.onStreamTitle(nowPlaying)) return
             refreshUpNext(stationId, nowPlaying.displayTitle)
-            artworkJob = serviceScope.launch {
-                val details = runCatching { nowPlayingDetails.fetchNowPlaying(stationId) }.getOrNull() ?: return@launch
-                if (activeNowPlaying != nowPlaying || player.currentMediaItem?.stationId() != stationId) return@launch
-                val enriched = nowPlaying.withStationDetails(details)
-                activeNowPlaying = enriched
-                updateSessionMetadata(enriched)
-                nowPlayingPublisher.publish(enriched)
-            }
         }
     }
     private val sessionCallback = object : MediaLibrarySession.Callback {
@@ -301,10 +302,7 @@ class RadioPlaybackService : MediaLibraryService() {
         val index = player.currentMediaItemIndex
         val currentItem = player.currentMediaItem ?: return
         val displayTitle = nowPlaying.displayTitle ?: return
-        val artworkUri = preferredArtworkUrl(
-            nowPlaying.artworkUrl,
-            currentItem.mediaMetadata.artworkUri?.toString(),
-        )?.let(Uri::parse)
+        val artworkUri = sessionArtworkUrl(nowPlaying, stationRepository.availableStations())?.let(Uri::parse)
         val metadata = currentItem.mediaMetadata
             .withNowPlayingTitle(displayTitle, nowPlaying.track, nowPlaying.artist, nowPlaying.album)
             .buildUpon()
@@ -501,10 +499,11 @@ internal fun MediaMetadata.withNowPlayingTitle(
 private const val ICY_ARTIST_SEPARATOR = " - "
 
 internal fun String.normalizeIcyArtistSortArticle(): String {
-    val separator = indexOf(" - ")
+    val separator = indexOf(ICY_ARTIST_SEPARATOR)
     if (separator <= 0) return this
     val artist = substring(0, separator).normalizeTrailingTheArticle()
-    return artist + substring(separator)
+    val title = substring(separator + ICY_ARTIST_SEPARATOR.length).normalizeTrailingTheArticle()
+    return artist + ICY_ARTIST_SEPARATOR + title
 }
 
 internal fun shouldClearNowPlaying(activeMediaId: String?, incomingMediaId: String?): Boolean =

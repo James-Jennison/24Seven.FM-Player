@@ -32,7 +32,7 @@ class NowPlayingStateTest {
     }
 
     @Test
-    fun `details for a different track supply only artwork and the audience`() {
+    fun `details for a different track supply only the audience`() {
         val stream = NowPlayingState(station, displayTitle = "Don Davis - Bone Man Ben")
         val details = NowPlayingState(
             stationId = station,
@@ -47,7 +47,7 @@ class NowPlayingStateTest {
 
         val enriched = stream.withStationDetails(details)
 
-        assertEquals(details.artworkUrl, enriched.artworkUrl)
+        assertNull(enriched.artworkUrl)
         assertEquals(92, enriched.listenerCount)
         assertNull(enriched.requesterName)
         assertNull(enriched.albumId)

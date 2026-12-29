@@ -1381,6 +1381,10 @@ private fun QueueScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            queue.notice?.let { notice ->
+                Spacer(Modifier.height(8.dp))
+                Text(notice, textAlign = TextAlign.Center)
+            }
             Spacer(Modifier.height(16.dp))
             TextButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
@@ -1392,6 +1396,7 @@ private fun QueueScreen(
             queue.recentlyPlayed,
             queue.isStale,
             queue.errorMessage,
+            queue.notice,
             padding,
             onRefresh,
             state.selectedStation?.id,
@@ -1409,6 +1414,7 @@ private fun QueueLists(
     history: List<HistoryTrack>,
     isStale: Boolean,
     refreshMessage: String?,
+    notice: String?,
     padding: PaddingValues,
     onRefresh: () -> Unit,
     stationId: StationId?,
@@ -1429,6 +1435,7 @@ private fun QueueLists(
                 }
             }
         }
+        notice?.let { item { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         if (isStale) {
             item {
                 Text(

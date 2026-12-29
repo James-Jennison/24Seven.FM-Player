@@ -40,12 +40,15 @@ internal fun interface RequestQueueVerifier {
 
 internal class StationRequestQueueVerifier(
     private val remote: QueueRemoteDataSource = PlayerQueueRemoteDataSource(),
+    private val onQueueRead: suspend (StationId, QueuePayload) -> Unit = { _, _ -> },
 ) : RequestQueueVerifier {
     override suspend fun verify(
         stationId: StationId,
         track: RequestableTrack,
     ): RequestQueueVerification = runCatching {
-        val queued = remote.fetchForVerification(stationId).upcoming.any { candidate ->
+        val payload = remote.fetchForVerification(stationId)
+        onQueueRead(stationId, payload)
+        val queued = payload.upcoming.any { candidate ->
             TrackRequestAvailabilityResolver.matches(
                 track.identity,
                 RequestTrackIdentity(

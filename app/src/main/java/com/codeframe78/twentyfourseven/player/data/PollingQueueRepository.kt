@@ -42,7 +42,8 @@ class PollingQueueRepository internal constructor(
         try {
             while (currentCoroutineContext().isActive) {
                 refresh(stationId)
-                delay(pollIntervalMillis)
+                // Another caller, or a queue read made to verify a request, may have moved the next allowed read.
+                delay(millisUntilRead(stationId, pollIntervalMillis).takeIf { it > 0 } ?: pollIntervalMillis)
             }
         } finally {
             forwarding.cancel()
@@ -56,28 +57,27 @@ class PollingQueueRepository internal constructor(
             if (lastAttempt != null && now - lastAttempt < MINIMUM_POLL_INTERVAL_MILLIS) return
             lastAttempts[stationId] = now
             val state = state(stationId)
+            // Rows already on screen are left as they are: they are only marked stale when a read fails.
             if (state.value.status != QueueLoadStatus.Ready) {
-                state.value = state.value.copy(status = QueueLoadStatus.Loading, errorMessage = null, isStale = false)
-            } else {
-                state.value = state.value.copy(isStale = true, errorMessage = null)
+                state.value = state.value.copy(
+                    status = QueueLoadStatus.Loading,
+                    errorMessage = null,
+                    isStale = false,
+                    notice = null,
+                )
             }
             // A started read always finishes, even when its observer goes away: the result reaches the next
             // observer through the shared state, and the station still sees one read per interval.
             runCatching { withContext(NonCancellable) { remote.fetch(stationId) } }
                 .onSuccess { payload ->
-                    state.value = QueueState(
-                        stationId = stationId,
-                        status = QueueLoadStatus.Ready,
-                        upcoming = payload.upcoming,
-                        recentlyPlayed = payload.recentlyPlayed,
-                        isStale = false,
-                    )
+                    state.value = readyState(stationId, payload)
                 }
                 .onFailure {
                     if (state.value.status == QueueLoadStatus.Ready) {
                         state.value = state.value.copy(
                             isStale = true,
                             errorMessage = "Cached Queue data could not be refreshed.",
+                            notice = null,
                         )
                     } else {
                         state.value = QueueState(
@@ -90,6 +90,37 @@ class PollingQueueRepository internal constructor(
         }
     }
 
+    override suspend fun refreshWhenAllowed(stationId: StationId) {
+        val waitMillis = millisUntilRead(stationId, MINIMUM_POLL_INTERVAL_MILLIS)
+        if (waitMillis > 0) {
+            val state = state(stationId)
+            state.value = state.value.copy(notice = WAITING_NOTICE)
+            delay(waitMillis)
+        }
+        refresh(stationId)
+    }
+
+    /**
+     * Takes a queue the Player has just read for another purpose, so that it is shown without a second read. It
+     * counts as this interval's read.
+     */
+    internal suspend fun publish(stationId: StationId, payload: QueuePayload) {
+        locks.getOrPut(stationId, ::Mutex).withLock {
+            lastAttempts[stationId] = elapsedRealtimeMillis()
+            state(stationId).value = readyState(stationId, payload)
+        }
+    }
+
+    private fun readyState(stationId: StationId, payload: QueuePayload) = QueueState(
+        stationId = stationId,
+        status = QueueLoadStatus.Ready,
+        upcoming = payload.upcoming.take(VISIBLE_TRACK_LIMIT),
+        recentlyPlayed = payload.recentlyPlayed.take(VISIBLE_TRACK_LIMIT),
+    )
+
+    private fun millisUntilRead(stationId: StationId, intervalMillis: Long): Long =
+        lastAttempts[stationId]?.let { it + intervalMillis - elapsedRealtimeMillis() }?.coerceAtLeast(0L) ?: 0L
+
     override suspend fun currentQueue(stationId: StationId): QueueState = state(stationId).value
 
     private fun state(stationId: StationId): MutableStateFlow<QueueState> =
@@ -97,5 +128,7 @@ class PollingQueueRepository internal constructor(
 
     internal companion object {
         const val MINIMUM_POLL_INTERVAL_MILLIS = 60_000L
+        const val VISIBLE_TRACK_LIMIT = 30
+        const val WAITING_NOTICE = "The queue can be read once a minute. It will refresh shortly."
     }
 }

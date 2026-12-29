@@ -124,7 +124,8 @@ class AppContainer(application: Application) {
         StationSongRequestRemoteDataSource(
             sessionStore = authSessionStore,
             sessions = authSessions,
-            requestQueueVerifier = StationRequestQueueVerifier(),
+            // The check reads the whole queue, so the Queue screen shows that read.
+            requestQueueVerifier = StationRequestQueueVerifier(onQueueRead = queueRepository::publish),
         ),
     )
     val favoriteTracksRepository: FavoriteTracksRepository = NetworkFavoriteTracksRepository(

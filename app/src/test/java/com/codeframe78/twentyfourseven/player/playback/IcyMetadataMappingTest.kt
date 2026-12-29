@@ -57,6 +57,13 @@ class IcyMetadataMappingTest {
     }
 
     @Test
+    fun `trailing sort article is restored in the ICY track title too`() {
+        val metadata = Metadata(IcyInfo(byteArrayOf(), "Europe - Final Countdown, The", null))
+
+        assertEquals("Europe - The Final Countdown", metadata.toNowPlayingState(StationId("1980s"))?.displayTitle)
+    }
+
+    @Test
     fun `live title preserves station identity in session metadata`() {
         val stationMetadata = MediaMetadata.Builder()
             .setTitle("StreamingSoundtracks.com")

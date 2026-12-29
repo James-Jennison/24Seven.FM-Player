@@ -528,6 +528,22 @@ class StationSongRequestRemoteDataSourceTest {
     }
 
     @Test
+    fun `queue verification hands over the queue it read`() = runTest {
+        val payload = QueuePayload(upcoming = listOf(QueueTrack(1, "Other")), recentlyPlayed = emptyList())
+        val received = mutableListOf<Pair<StationId, QueuePayload>>()
+        val verifier = StationRequestQueueVerifier(
+            remote = object : QueueRemoteDataSource {
+                override suspend fun fetch(stationId: StationId) = payload
+            },
+            onQueueRead = { station, queue -> received += station to queue },
+        )
+
+        verifier.verify(stationId, track())
+
+        assertEquals(listOf(stationId to payload), received)
+    }
+
+    @Test
     fun `large rejection page is classified before the response limit`() = runTest {
         val store = sessionStore()
         val connections = mutableListOf<FakeConnection>()

@@ -19,6 +19,7 @@ import com.codeframe78.twentyfourseven.player.R
 import com.codeframe78.twentyfourseven.player.RadioApplication
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingState
 import com.codeframe78.twentyfourseven.player.domain.PlaybackState
+import com.codeframe78.twentyfourseven.player.domain.PlaybackStatus
 import com.codeframe78.twentyfourseven.player.domain.Station
 import com.codeframe78.twentyfourseven.player.playback.keepsListening
 import com.codeframe78.twentyfourseven.player.ui.stationSelectorLogoResource
@@ -82,17 +83,11 @@ object NowPlayingWidget {
         val ids = widgetIds(context)
         if (ids.isEmpty()) return
         val listening = playback.status.keepsListening
-        val showsTrack = nowPlaying.stationId == station.id && !nowPlaying.displayTitle.isNullOrBlank()
-        val title = if (showsTrack) nowPlaying.track?.takeIf { it.isNotBlank() } ?: nowPlaying.displayTitle.orEmpty() else station.name
-        val subtitle = when {
-            showsTrack -> listOfNotNull(nowPlaying.artist?.takeIf { it.isNotBlank() }, station.shortName).joinToString(" · ")
-            listening -> "Connecting…"
-            else -> "Tap to listen"
-        }
-        val artwork = nowPlaying.artworkUrl?.takeIf { showsTrack && it.isNotBlank() }?.let { loadArtwork(context, it) }
+        val content = widgetContent(station, nowPlaying, playback.status)
+        val artwork = content.artworkUrl?.let { loadArtwork(context, it) }
         val views = RemoteViews(context.packageName, R.layout.widget_now_playing).apply {
-            setTextViewText(R.id.widget_title, title)
-            setTextViewText(R.id.widget_subtitle, subtitle)
+            setTextViewText(R.id.widget_title, content.title)
+            setTextViewText(R.id.widget_subtitle, content.subtitle)
             if (artwork != null) {
                 setImageViewBitmap(R.id.widget_artwork, artwork)
             } else {
@@ -135,4 +130,21 @@ object NowPlayingWidget {
 
     private const val REFRESH_DEBOUNCE_MILLIS = 250L
     private const val ARTWORK_PIXELS = 256
+}
+
+internal data class WidgetContent(val title: String, val subtitle: String, val artworkUrl: String?)
+
+/** A track is named only while it is being listened to: after a stop the last one may long be off air. */
+internal fun widgetContent(station: Station, nowPlaying: NowPlayingState, status: PlaybackStatus): WidgetContent {
+    val listening = status.keepsListening
+    val showsTrack = listening && nowPlaying.stationId == station.id && !nowPlaying.displayTitle.isNullOrBlank()
+    return WidgetContent(
+        title = if (showsTrack) nowPlaying.track?.takeIf { it.isNotBlank() } ?: nowPlaying.displayTitle.orEmpty() else station.name,
+        subtitle = when {
+            showsTrack -> listOfNotNull(nowPlaying.artist?.takeIf { it.isNotBlank() }, station.shortName).joinToString(" · ")
+            listening -> "Connecting…"
+            else -> "Tap to listen"
+        },
+        artworkUrl = nowPlaying.artworkUrl?.takeIf { showsTrack && it.isNotBlank() },
+    )
 }

@@ -566,7 +566,7 @@ class MainViewModel(
     }
 
     fun refreshQueue() = viewModelScope.launch {
-        queue.refresh(stations.observeSelectedStation().first().id)
+        queue.refreshWhenAllowed(stations.observeSelectedStation().first().id)
     }
 
     fun refreshAuth(stationId: StationId) = viewModelScope.launch {
