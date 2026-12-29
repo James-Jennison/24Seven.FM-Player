@@ -5,10 +5,12 @@ import com.codeframe78.twentyfourseven.player.domain.MembershipTier
 import com.codeframe78.twentyfourseven.player.domain.RequestHistoryEntry
 import com.codeframe78.twentyfourseven.player.domain.RequestReadiness
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkListenerActivityRepositoryTest {
@@ -75,9 +77,30 @@ class NetworkListenerActivityRepositoryTest {
         assertNull(state.remainingQueuedWaitSeconds(1_000_000L + 3_600_000L))
     }
 
+    @Test
+    fun `a cancelled refresh stays cancelled and keeps what was shown`() = runTest {
+        val remote = FakeRemote(
+            snapshot = ListenerActivitySnapshot(
+                membershipTier = MembershipTier.Vip,
+                requestReadiness = RequestReadiness.Ready,
+                waitMinutes = 0,
+                recentRequests = emptyList(),
+            ),
+        )
+        val repository = NetworkListenerActivityRepository(remote)
+        repository.refresh(stationId)
+        val shown = repository.observeActivity(stationId).first()
+        remote.failure = CancellationException()
+
+        val failure = runCatching { repository.refresh(stationId) }.exceptionOrNull()
+
+        assertTrue(failure is CancellationException)
+        assertEquals(shown, repository.observeActivity(stationId).first())
+    }
+
     private class FakeRemote(
         private val snapshot: ListenerActivitySnapshot? = null,
-        private val failure: Throwable? = null,
+        var failure: Throwable? = null,
     ) : ListenerActivityRemoteDataSource {
         override suspend fun load(stationId: StationId): ListenerActivitySnapshot {
             failure?.let { throw it }

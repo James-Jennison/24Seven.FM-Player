@@ -263,6 +263,11 @@ internal class NetworkPrivateMessagesRepository(
         ) {
             return
         }
+        val session = sessionGenerations.current(canonical)
+        // A result that arrives after sign-out says nothing about whatever is being written by then.
+        fun report(status: PrivateMessageComposeStatus) {
+            if (session == sessionGenerations.current(canonical)) setComposeStatus(canonical, status)
+        }
         // Only the caller that moves the draft from Ready to Sending sends it, so a repeat tap sends nothing.
         val previous = state(canonical).getAndUpdate { current ->
             val compose = current.compose
@@ -290,7 +295,7 @@ internal class NetworkPrivateMessagesRepository(
                     PrivateMessageSendOutcome.Unconfirmed -> PrivateMessageComposeStatus.Unconfirmed
                 }
             } catch (cancellation: CancellationException) {
-                setComposeStatus(canonical, PrivateMessageComposeStatus.Unconfirmed)
+                report(PrivateMessageComposeStatus.Unconfirmed)
                 throw cancellation
             } catch (_: PrivateMessagesSignInRequiredException) {
                 // The station turned the request away as a visitor, so nothing was delivered.
@@ -302,7 +307,7 @@ internal class NetworkPrivateMessagesRepository(
                 PrivateMessageComposeStatus.Unconfirmed
             }
         }
-        setComposeStatus(canonical, status)
+        report(status)
     }
 
     override suspend fun cancelCompose(stationId: StationId) {

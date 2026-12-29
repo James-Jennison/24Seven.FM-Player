@@ -2,6 +2,7 @@ package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingOption
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingStatus
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionState
 import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
 import com.codeframe78.twentyfourseven.player.domain.NowPlayingState
 import com.codeframe78.twentyfourseven.player.domain.StationId
@@ -36,6 +37,42 @@ class NetworkTrackActionsRepositoryTest {
         assertEquals(1, remote.favoriteRequests)
         assertEquals(FavoriteActionStatus.Added, favorite.status)
         assertEquals("The Story", favorite.trackTitle)
+    }
+
+    @Test
+    fun `a favorite that ends after sign-out is not shown`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkTrackActionsRepository(FakeRemote(favorite = { gate.await(); AddFavoriteOutcome.Added }))
+        val adding = launch { repository.addCurrentTrackToFavorites(station, "The Story") }
+        runCurrent()
+
+        repository.clear(station)
+        gate.complete(Unit)
+        adding.join()
+
+        assertEquals(FavoriteActionState(), repository.observeTrackActions(station).first().favorite)
+    }
+
+    @Test
+    fun `a favorite from before a sign-out does not answer for the same track added again`() = runTest {
+        val gates = ArrayDeque(listOf(CompletableDeferred<Unit>(), CompletableDeferred()))
+        val (first, second) = gates.toList()
+        val repository = NetworkTrackActionsRepository(
+            FakeRemote(favorite = { gates.removeFirst().await(); AddFavoriteOutcome.Added }),
+        )
+        val before = launch { repository.addCurrentTrackToFavorites(station, "The Story") }
+        runCurrent()
+        repository.clear(station)
+        val after = launch { repository.addCurrentTrackToFavorites(station, "The Story") }
+        runCurrent()
+
+        first.complete(Unit)
+        before.join()
+
+        assertEquals(FavoriteActionStatus.Working, repository.observeTrackActions(station).first().favorite.status)
+        second.complete(Unit)
+        after.join()
+        assertEquals(FavoriteActionStatus.Added, repository.observeTrackActions(station).first().favorite.status)
     }
 
     @Test

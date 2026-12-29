@@ -18,6 +18,7 @@ import com.codeframe78.twentyfourseven.player.domain.ListenerActivityState
 import com.codeframe78.twentyfourseven.player.domain.MembershipTier
 import com.codeframe78.twentyfourseven.player.domain.RequestConfirmationContext
 import com.codeframe78.twentyfourseven.player.domain.RequestReadiness
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -186,6 +187,27 @@ class NetworkSongRequestRepositoryTest {
 
         assertEquals(1, remote.submitCalls)
         assertNull(repository.observeRequests(stationId).first().errorMessage)
+    }
+
+    @Test
+    fun `a cancelled read stays cancelled and leaves no error`() = runTest {
+        val remote = FakeRemote()
+        remote.searchPages = mapOf(1 to RequestSearchPage(emptyList(), totalResults = 40, nextStart = 21))
+        val repository = NetworkSongRequestRepository(remote)
+        repository.search(stationId, "Example", RequestSearchField.Title)
+        val shown = repository.observeRequests(stationId).first()
+        remote.searchFailure = CancellationException()
+
+        val reads = listOf<suspend () -> Unit>(
+            { repository.loadMoreResults(stationId) },
+            { repository.search(stationId, "Other", RequestSearchField.Title) },
+        )
+        for (read in reads) {
+            val failure = runCatching { read() }.exceptionOrNull()
+
+            assertTrue(failure is CancellationException)
+            assertEquals(shown, repository.observeRequests(stationId).first())
+        }
     }
 
     @Test

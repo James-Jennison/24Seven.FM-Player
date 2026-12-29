@@ -4,6 +4,7 @@ import com.codeframe78.twentyfourseven.player.domain.QueueLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.QueueRepository
 import com.codeframe78.twentyfourseven.player.domain.QueueState
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -94,8 +96,14 @@ class PollingQueueRepository internal constructor(
         val waitMillis = millisUntilRead(stationId, MINIMUM_POLL_INTERVAL_MILLIS)
         if (waitMillis > 0) {
             val state = state(stationId)
-            state.value = state.value.copy(notice = WAITING_NOTICE)
-            delay(waitMillis)
+            // Not under the station lock, so as not to wait for a read in progress: the change has to be atomic.
+            state.update { it.copy(notice = WAITING_NOTICE) }
+            try {
+                delay(waitMillis)
+            } catch (cancellation: CancellationException) {
+                state.update { it.copy(notice = null) }
+                throw cancellation
+            }
         }
         refresh(stationId)
     }

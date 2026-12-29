@@ -41,6 +41,11 @@ internal class NetworkTrackActionsRepository(
             if (current.favorite.status == FavoriteActionStatus.Working) current else current.copy(favorite = working)
         }
         if (previous.favorite.status == FavoriteActionStatus.Working) return
+        // Only this add's own Working entry is answered: after a sign-out it is gone, even if the same track is
+        // being added again.
+        fun finish(favorite: FavoriteActionState) {
+            state(canonical).update { if (it.favorite === working) it.copy(favorite = favorite) else it }
+        }
         val status = try {
             when (remote.addCurrentTrackToFavorites(canonical, trackTitle)) {
                 AddFavoriteOutcome.Added -> FavoriteActionStatus.Added
@@ -50,12 +55,12 @@ internal class NetworkTrackActionsRepository(
                 AddFavoriteOutcome.NotConfirmed -> FavoriteActionStatus.Unconfirmed
             }
         } catch (cancellation: CancellationException) {
-            state(canonical).update { it.copy(favorite = FavoriteActionState()) }
+            finish(FavoriteActionState())
             throw cancellation
         } catch (_: Exception) {
             FavoriteActionStatus.Failed
         }
-        state(canonical).update { it.copy(favorite = FavoriteActionState(status, trackTitle, artist, albumId)) }
+        finish(FavoriteActionState(status, trackTitle, artist, albumId))
     }
 
     override suspend fun resetFavorite(stationId: StationId) {

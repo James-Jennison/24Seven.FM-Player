@@ -168,6 +168,22 @@ class PollingQueueRepositoryTest {
     }
 
     @Test
+    fun `an early refresh that is given up takes its announcement with it`() = runTest {
+        val repository = PollingQueueRepository(remote = FakeRemote(), elapsedRealtimeMillis = { testScheduler.currentTime })
+        repository.refresh(stationId)
+        val waiting = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.refreshWhenAllowed(stationId)
+        }
+        assertEquals(PollingQueueRepository.WAITING_NOTICE, repository.currentQueue(stationId).notice)
+
+        waiting.cancel()
+        runCurrent()
+
+        assertEquals(null, repository.currentQueue(stationId).notice)
+        assertEquals("Upcoming", repository.currentQueue(stationId).upcoming.single().displayTitle)
+    }
+
+    @Test
     fun `read that outlives its observer still reaches the next observer without an error`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val remote = FakeRemote(fetchGate = gate)
