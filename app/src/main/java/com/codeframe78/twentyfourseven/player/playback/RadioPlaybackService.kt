@@ -188,7 +188,7 @@ class RadioPlaybackService : MediaLibraryService() {
                 if (shouldReapplyNowPlaying(reason)) liveTrack.reapply()
                 return
             }
-            if (activeMediaId != null) recovery.onStationChanged()
+            if (isStationChange(activeMediaId, incomingMediaId)) recovery.onStationChanged()
             liveTrack.clear()
             activeMediaId = incomingMediaId
             nowPlayingPublisher.clear(mediaItem?.stationId())
@@ -655,6 +655,10 @@ internal fun String.normalizeIcyArtistSortArticle(): String {
 
 internal fun shouldClearNowPlaying(activeMediaId: String?, incomingMediaId: String?): Boolean =
     activeMediaId == null || incomingMediaId == null || activeMediaId != incomingMediaId
+
+/** A station's fallback streams are the same station, so moving between them leaves a retry running. */
+internal fun isStationChange(activeMediaId: String?, incomingMediaId: String?): Boolean =
+    activeMediaId != null && activeMediaId.substringBefore(':') != incomingMediaId?.substringBefore(':')
 
 /** A reloaded playlist holds fresh items, which have lost the track on air. */
 internal fun shouldReapplyNowPlaying(transitionReason: Int): Boolean =

@@ -135,6 +135,15 @@ class IcyMetadataMappingTest {
     }
 
     @Test
+    fun `a fallback stream of the same station is not a station change`() {
+        assertFalse(isStationChange("death:0", "death:1"))
+        assertFalse(isStationChange("death:1", "death:0"))
+        assertTrue(isStationChange("death:0", "sst:0"))
+        assertTrue(isStationChange("death:0", null))
+        assertFalse(isStationChange(null, "death:0"))
+    }
+
+    @Test
     fun `only a reloaded playlist puts the track on air back on the item`() {
         assertTrue(shouldReapplyNowPlaying(androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED))
         assertFalse(shouldReapplyNowPlaying(androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
