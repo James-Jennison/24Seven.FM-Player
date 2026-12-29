@@ -85,6 +85,26 @@ class ForegroundChatMentionMonitorTest {
     }
 
     @Test
+    fun `switching the monitored station checks the new station's session at once`() = runTest {
+        val sst = StationId("sst")
+        val dfm = StationId("dfm")
+        val auth = FakeAuthRepository(AuthState(sst, AuthStatus.SignedIn, "Listener"))
+        val monitor = ForegroundChatMentionMonitor(
+            FakeChatRepository(ChatState(sst, ChatLoadStatus.Ready)),
+            auth,
+            FakeSafetyRepository(visibleSafety()),
+            FakeNotifications(sst, dfm),
+            elapsedRealtimeMillis = { 0L },
+        )
+        assertTrue(monitor.refresh(sst))
+
+        auth.stationEndsSession = true
+        assertFalse(monitor.refresh(dfm))
+        assertEquals(2, auth.verifications)
+        assertEquals(ForegroundMonitorStopReason.SignedOut, monitor.stopReason)
+    }
+
+    @Test
     fun `says why it can no longer work`() = runTest {
         val stationId = StationId("sst")
         fun monitor(status: AuthStatus, safety: CommunitySafetyState = visibleSafety(), blocked: Boolean = false) =
@@ -207,10 +227,14 @@ class ForegroundChatMentionMonitorTest {
         override fun dismissReport() = Unit
     }
 
-    private class FakeNotifications(stationId: StationId, monitorEnabled: Boolean = true) : CommunityNotificationRepository {
+    private class FakeNotifications(
+        stationId: StationId,
+        switchedTo: StationId? = null,
+        monitorEnabled: Boolean = true,
+    ) : CommunityNotificationRepository {
         private val settings = CommunityNotificationState(
-            chatMentionStationIds = setOf(stationId),
-            foregroundMonitorStationId = if (monitorEnabled) stationId else null,
+            chatMentionStationIds = setOfNotNull(stationId, switchedTo),
+            foregroundMonitorStationId = if (monitorEnabled) switchedTo ?: stationId else null,
         )
         val snapshots = mutableListOf<ChatMentionSnapshot>()
 

@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -507,6 +508,14 @@ class MainViewModel(
             stations.observeSelectedStation().collect(playback::selectStation)
         }
         viewModelScope.launch {
+            // A station chosen anywhere, a launcher shortcut or the car included, ends a mention's chat.
+            stations.observeSelectedStation()
+                .map { it.id }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { chatStationOverride.value = null }
+        }
+        viewModelScope.launch {
             // A sign-in, a restored session, or a station switch is a moment to learn the unread count.
             selectedAuth
                 .map { state -> state.stationId to state.status }
@@ -593,7 +602,8 @@ class MainViewModel(
     fun openStationChat(id: StationId) = viewModelScope.launch {
         val target = stationFor(id) ?: return@launch
         val current = currentShownStation()
-        chatStationOverride.value = target.id
+        // The selected station's chat needs no override; with one, choosing another station would leave Chat behind.
+        chatStationOverride.value = target.id.takeIf { it != stations.observeSelectedStation().first().id }
         destination.value = MainDestination.Chat
         chatOpenRequests.update { it + 1 }
         albumBrowser.value = null

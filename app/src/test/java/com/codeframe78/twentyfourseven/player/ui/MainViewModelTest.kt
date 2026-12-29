@@ -1189,6 +1189,43 @@ class MainViewModelTest {
         }
 
     @Test
+    fun `a station chosen outside the screens takes Chat with it after a mention`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val stations = BootstrapStationRepository().apply { selectStation(sst) }
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            FakeAuthRepository(),
+            FakeChatRepository(),
+            UnavailableSongRequestRepository(),
+            UnavailableFavoriteTracksRepository(),
+            UnavailableListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        // A mention for the station already selected, then a launcher shortcut for another.
+        viewModel.openStationChat(sst)
+        advanceUntilIdle()
+        stations.selectStation(StationId("dfm"))
+        advanceUntilIdle()
+        assertEquals("dfm", viewModel.uiState.value.selectedStation?.id?.value)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+
+        // A mention for another station, then a station chosen in the car or by a shortcut.
+        viewModel.openStationChat(sst)
+        advanceUntilIdle()
+        assertEquals("sst", viewModel.uiState.value.selectedStation?.id?.value)
+        stations.selectStation(StationId("afm"))
+        advanceUntilIdle()
+        assertEquals("afm", viewModel.uiState.value.selectedStation?.id?.value)
+        assertNull(viewModel.uiState.value.otherSelectedStation)
+    }
+
+    @Test
     fun `request activity loads when the station or the sign-in changes while More is shown`() = runTest(dispatcher) {
         val sst = StationId("sst")
         val dfm = StationId("dfm")

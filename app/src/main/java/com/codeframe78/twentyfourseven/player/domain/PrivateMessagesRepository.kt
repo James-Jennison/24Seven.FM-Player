@@ -57,6 +57,8 @@ data class PrivateMessageCompose(
     val isReply: Boolean = false,
     /** The member is reading the message over before sending it. */
     val reviewing: Boolean = false,
+    /** The message a reply answers. It outlives the open message, so an unsent reply can be written again. */
+    val replyToMessageId: String? = null,
 )
 
 data class PrivateMessagesState(

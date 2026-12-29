@@ -87,6 +87,8 @@ import java.time.Instant
 class MainActivity : AppCompatActivity() {
     private var audioOutputRefreshJob: Job? = null
     private val requestedChatStationId = MutableStateFlow<String?>(null)
+    /** A launcher shortcut was used on the running app; it asks for its station, so a mention's chat is left. */
+    private val stationShortcutOpened = MutableStateFlow(false)
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -217,6 +219,12 @@ class MainActivity : AppCompatActivity() {
                 manualGuideOpen = false
                 showExitConfirmation = false
                 requestedChatStationId.value = null
+            }
+            val shortcutOpened = stationShortcutOpened.collectAsStateWithLifecycle().value
+            LaunchedEffect(shortcutOpened) {
+                if (!shortcutOpened) return@LaunchedEffect
+                viewModel.showSelectedStationChat()
+                stationShortcutOpened.value = false
             }
             val reportEmailDraft = state.abuseReport.emailDraft
             LaunchedEffect(reportEmailDraft) {
@@ -465,7 +473,10 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedChatStationId.value = intent.chatStationId()
-        intent.shortcutStation()?.let(::openShortcutStation)
+        intent.shortcutStation()?.let { request ->
+            stationShortcutOpened.value = true
+            openShortcutStation(request)
+        }
     }
 
     private fun openNotificationSettings() {

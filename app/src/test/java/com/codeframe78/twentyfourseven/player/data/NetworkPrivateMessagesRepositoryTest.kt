@@ -221,6 +221,26 @@ class NetworkPrivateMessagesRepositoryTest {
     }
 
     @Test
+    fun `an undelivered reply can be edited again after its message has been closed`() = runTest {
+        val remote = FakeRemote(sendFailure = PrivateMessagesRefusedException())
+        val repository = NetworkPrivateMessagesRepository(remote)
+        repository.openMessage(station, "901")
+        repository.beginReply(station)
+        repository.send(station, "Re: Hello", "A short reply")
+        // A mention tap closes the screens covering Chat and leaves the composer.
+        repository.closeMessage(station)
+
+        repository.editAgain(station)
+
+        val compose = repository.observeMessages(station).first().compose
+        assertEquals(PrivateMessageComposeStatus.Ready, compose?.status)
+        assertTrue(compose?.isReply == true)
+        assertEquals("A short reply", compose?.body)
+        repository.send(station, "Re: Hello", "A short reply")
+        assertEquals(2, remote.sent)
+    }
+
+    @Test
     fun `an unconfirmed message cannot be edited and sent again`() = runTest {
         val remote = FakeRemote(sendFailure = IOException("timeout"))
         val repository = NetworkPrivateMessagesRepository(remote)

@@ -151,7 +151,7 @@ internal class NetworkPrivateMessagesRepository(
     override suspend fun beginReply(stationId: StationId) {
         val canonical = stationId.canonicalized()
         val message = state(canonical).value.openMessage?.takeIf { it.canReply } ?: return
-        prepare(canonical, recipient = message.sender, isReply = true) { remote.replyForm(canonical, message.id) }
+        prepareReply(canonical, recipient = message.sender, messageId = message.id)
     }
 
     override suspend fun beginMessage(stationId: StationId, recipient: String) {
@@ -161,12 +161,22 @@ internal class NetworkPrivateMessagesRepository(
         prepare(canonical, recipient = name, isReply = false) { remote.messageForm(canonical, name) }
     }
 
+    private suspend fun prepareReply(
+        stationId: StationId,
+        recipient: String,
+        messageId: String,
+        kept: PrivateMessageCompose? = null,
+    ) = prepare(stationId, recipient, isReply = true, kept = kept, replyToMessageId = messageId) {
+        remote.replyForm(stationId, messageId)
+    }
+
     private suspend fun prepare(
         stationId: StationId,
         recipient: String,
         isReply: Boolean,
         /** The member's own text, kept in place of what the station's form pre-fills. */
         kept: PrivateMessageCompose? = null,
+        replyToMessageId: String? = null,
         load: suspend () -> PrivateMessageForm?,
     ) {
         val generation = composeGenerations.current(stationId)
@@ -181,6 +191,7 @@ internal class NetworkPrivateMessagesRepository(
                 subject = kept?.subject.orEmpty(),
                 body = kept?.body.orEmpty(),
                 isReply = isReply,
+                replyToMessageId = replyToMessageId,
             )
             state(stationId).update { it.copy(compose = preparing) }
             var loadedForm: PrivateMessageForm? = null
@@ -203,6 +214,7 @@ internal class NetworkPrivateMessagesRepository(
                             ?: form.subject.take(MAX_PRIVATE_MESSAGE_SUBJECT_CHARACTERS),
                         body = kept?.body ?: trimQuotedPrefill(form.body),
                         isReply = isReply,
+                        replyToMessageId = replyToMessageId,
                     )
                 }
             } catch (cancellation: CancellationException) {
@@ -230,13 +242,12 @@ internal class NetworkPrivateMessagesRepository(
 
     override suspend fun editAgain(stationId: StationId) {
         val canonical = stationId.canonicalized()
-        val current = state(canonical).value
         // Only a message the station certainly did not take may be written again from here.
-        val failed = current.compose
+        val failed = state(canonical).value.compose
             ?.takeIf { it.status == PrivateMessageComposeStatus.Failed && it.body.isNotBlank() } ?: return
         if (failed.isReply) {
-            val message = current.openMessage?.takeIf { it.canReply } ?: return
-            prepare(canonical, failed.recipient, isReply = true, kept = failed) { remote.replyForm(canonical, message.id) }
+            val messageId = failed.replyToMessageId ?: return
+            prepareReply(canonical, failed.recipient, messageId, kept = failed)
         } else {
             prepare(canonical, failed.recipient, isReply = false, kept = failed) {
                 remote.messageForm(canonical, failed.recipient)

@@ -178,6 +178,7 @@ internal class ForegroundChatMentionMonitor(
     private val elapsedRealtimeMillis: () -> Long = { System.nanoTime() / 1_000_000 },
     private val notificationsBlocked: () -> Boolean = { false },
 ) {
+    private var monitored: StationId? = null
     private var sessionCheckedAt: Long? = null
     private var refreshed = false
 
@@ -187,6 +188,13 @@ internal class ForegroundChatMentionMonitor(
 
     suspend fun refresh(stationId: StationId): Boolean {
         val canonicalStationId = stationId.canonicalized()
+        // Switching the monitor to another station reuses this instance, and nothing learnt about the last one holds.
+        if (canonicalStationId != monitored) {
+            monitored = canonicalStationId
+            sessionCheckedAt = null
+            refreshed = false
+        }
+        stopReason = null
         val settings = notifications.observeSettings().first()
         if (
             !settings.foregroundMonitorEnabled(canonicalStationId) ||
