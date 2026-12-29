@@ -3,8 +3,14 @@ package com.codeframe78.twentyfourseven.player.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -81,27 +87,89 @@ class RadioPlaybackService : MediaLibraryService() {
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
     }
-    private val sessionPlayer by lazy { StationSessionPlayer(player) }
+    private val sessionPlayer by lazy {
+        StationSessionPlayer(
+            player,
+            isReconnecting = {
+                recovery.phase == RecoveryPhase.Reconnecting || recovery.phase == RecoveryPhase.WaitingForNetwork
+            },
+            isStopped = { recovery.isStopped },
+            onStop = { recovery.onStopped() },
+        )
+    }
+    private lateinit var recovery: LiveStreamRecovery
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var sleepTimerDeadline: Long? = null
+    private var sleepTimerRemaining = 0L
+    private var selectedStationId: StationId? = null
     private val queueRepository by lazy {
         (application as RadioApplication).appContainer.queueRepository
     }
     private var upNextJob: Job? = null
-    private val fallbackListener = object : Player.Listener {
+    private val livePlayer = object : LivePlayer {
+        override val playWhenReady get() = player.playWhenReady
+        override val isIdle get() = player.playbackState == Player.STATE_IDLE
+
+        override fun reconnect() {
+            // Stop releases the finished or stale period, so preparing again opens a new connection.
+            player.stop()
+            player.seekToDefaultPosition(0)
+            player.prepare()
+        }
+
+        override fun release() = player.stop()
+    }
+    private val recoveryListener = object : Player.Listener {
+        private var lastPlaybackState = Player.STATE_IDLE
+
         override fun onPlayerError(error: PlaybackException) {
             if (player.hasNextMediaItem()) {
+                // A fallback stream is switched to without starting audio the listener has paused.
                 player.seekToNextMediaItem()
                 player.prepare()
-                player.play()
+                return
             }
+            recovery.onStreamFailure(isRecoverableStreamError(error.errorCode))
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val previous = lastPlaybackState
+            lastPlaybackState = playbackState
+            when (playbackState) {
+                Player.STATE_BUFFERING -> if (previous == Player.STATE_IDLE) recovery.onLoadStarted()
+                Player.STATE_ENDED -> recovery.onStreamFailure(recoverable = true)
+                else -> Unit
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+            recovery.onPlayWhenReadyChanged(playWhenReady)
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) =
+            recovery.onSuppressionChanged(playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = recovery.onPlayingChanged(isPlaying)
+    }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val usable = networkCapabilities.hasValidatedInternet()
+            mainHandler.post { recovery.onNetworkStateChanged(usable) }
+        }
+
+        override fun onLost(network: Network) {
+            mainHandler.post { recovery.onNetworkStateChanged(false) }
         }
     }
     private val metadataListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val incomingMediaId = mediaItem?.mediaId
             if (!shouldClearNowPlaying(activeMediaId, incomingMediaId)) {
-                liveTrack.reapply()
+                // The same station loaded again carries station-only details; put the track on air back on it.
+                if (shouldReapplyNowPlaying(reason)) liveTrack.reapply()
                 return
             }
+            if (activeMediaId != null) recovery.onStationChanged()
             liveTrack.clear()
             activeMediaId = incomingMediaId
             nowPlayingPublisher.clear(mediaItem?.stationId())
@@ -171,7 +239,12 @@ class RadioPlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             query: String,
             params: LibraryParams?,
-        ) = Futures.immediateFuture(LibraryResult.ofVoid(params))
+        ): com.google.common.util.concurrent.ListenableFuture<LibraryResult<Void>> {
+            // A media browser, including Android Auto, asks for results only once it has been told there are some.
+            val matches = automotiveCatalog.search(query, 0, Int.MAX_VALUE)?.size ?: 0
+            session.notifySearchResultChanged(browser, query, matches, params)
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
+        }
 
         override fun onGetSearchResult(
             session: MediaLibrarySession,
@@ -221,6 +294,7 @@ class RadioPlaybackService : MediaLibraryService() {
                     Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 } else {
                     // The audio continues on the Cast device, so an active sleep timer keeps running.
+                    recovery.onStopped()
                     player.stop()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -248,7 +322,23 @@ class RadioPlaybackService : MediaLibraryService() {
             .setAudioAttributes(attributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        player.addListener(fallbackListener)
+        recovery = LiveStreamRecovery(
+            player = livePlayer,
+            network = NetworkPlaybackRecovery(connectivityManager.hasValidatedDefaultNetwork()),
+            schedule = { delayMillis, action ->
+                val task = Runnable { action() }
+                mainHandler.postDelayed(task, delayMillis)
+                val cancel: () -> Unit = { mainHandler.removeCallbacks(task) }
+                cancel
+            },
+            elapsedRealtimeMillis = SystemClock::elapsedRealtime,
+            isOtherAudioActive = { getSystemService(AudioManager::class.java).isMusicActive },
+            onPhaseChanged = {
+                publishSessionExtras()
+                sessionPlayer.refresh()
+            },
+        )
+        player.addListener(recoveryListener)
         player.addListener(metadataListener)
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -261,6 +351,8 @@ class RadioPlaybackService : MediaLibraryService() {
         mediaSession = MediaLibrarySession.Builder(this, sessionPlayer, sessionCallback)
             .setSessionActivity(sessionActivity)
             .build()
+        connectivityManager.registerDefaultNetworkCallback(networkCallback)
+        serviceScope.launch { stationRepository.observeSelectedStation().collect { selectedStationId = it.id } }
         restoreSleepTimer()
     }
 
@@ -272,8 +364,8 @@ class RadioPlaybackService : MediaLibraryService() {
         localResult: () -> com.google.common.util.concurrent.ListenableFuture<List<MediaItem>>,
     ) = when (MediaSessionControllerPolicy.access(controller, packageName)) {
         ControllerAccess.LocalApp -> localResult()
-        ControllerAccess.Automotive -> automotiveCatalog.playbackItems(mediaItems)
-            ?.also { persistAutomotiveStationSelection(mediaItems) }
+        ControllerAccess.Automotive -> automotiveCatalog.playbackItems(mediaItems, selectedStationId)
+            ?.also(::persistAutomotiveStationSelection)
             ?.let(Futures::immediateFuture)
             ?: Futures.immediateFailedFuture(SecurityException("Unknown Android Auto station"))
 
@@ -282,8 +374,8 @@ class RadioPlaybackService : MediaLibraryService() {
         -> Futures.immediateFailedFuture(SecurityException("Controller cannot change station media"))
     }
 
-    private fun persistAutomotiveStationSelection(mediaItems: List<MediaItem>) {
-        val stationId = automotiveCatalog.stationIdFor(mediaItems) ?: return
+    private fun persistAutomotiveStationSelection(resolvedItems: List<MediaItem>) {
+        val stationId = resolvedItems.firstOrNull()?.stationId() ?: return
         serviceScope.launch { stationRepository.selectStation(stationId) }
     }
 
@@ -368,6 +460,7 @@ class RadioPlaybackService : MediaLibraryService() {
         sleepTimerJob = null
         clearPersistedSleepTimer()
         publishSleepTimer(null, 0L)
+        recovery.onStopped()
         player.stop()
         mediaSession.broadcastCustomCommand(SleepTimerSessionContract.expiredCommand, Bundle.EMPTY)
     }
@@ -381,9 +474,9 @@ class RadioPlaybackService : MediaLibraryService() {
 
     private fun publishSleepTimer(deadlineElapsedRealtimeMillis: Long?, remainingMillis: Long) {
         val isActive = deadlineElapsedRealtimeMillis != null && remainingMillis > 0L
-        mediaSession.setSessionExtras(
-            SleepTimerSessionContract.extras(deadlineElapsedRealtimeMillis, remainingMillis),
-        )
+        sleepTimerDeadline = deadlineElapsedRealtimeMillis
+        sleepTimerRemaining = remainingMillis
+        publishSessionExtras()
         if (sleepTimerButtonVisible != isActive) {
             sleepTimerButtonVisible = isActive
             val buttons = if (isActive) listOf(cancelSleepTimerButton) else emptyList()
@@ -392,9 +485,21 @@ class RadioPlaybackService : MediaLibraryService() {
         }
     }
 
+    /** The sleep timer and the recovery phase share the session's one set of extras. */
+    private fun publishSessionExtras() {
+        mediaSession.setSessionExtras(
+            SleepTimerSessionContract.extras(sleepTimerDeadline, sleepTimerRemaining).apply {
+                RecoverySessionContract.write(this, recovery.phase)
+            },
+        )
+    }
+
     override fun onDestroy() {
         sleepTimerJob?.cancel()
-        player.removeListener(fallbackListener)
+        recovery.release()
+        connectivityManager.unregisterNetworkCallback(networkCallback)
+        mainHandler.removeCallbacksAndMessages(null)
+        player.removeListener(recoveryListener)
         player.removeListener(metadataListener)
         serviceScope.cancel()
         nowPlayingPublisher.clear()
@@ -508,6 +613,10 @@ internal fun String.normalizeIcyArtistSortArticle(): String {
 
 internal fun shouldClearNowPlaying(activeMediaId: String?, incomingMediaId: String?): Boolean =
     activeMediaId == null || incomingMediaId == null || activeMediaId != incomingMediaId
+
+/** A reloaded playlist holds fresh items, which have lost the track on air. */
+internal fun shouldReapplyNowPlaying(transitionReason: Int): Boolean =
+    transitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
 
 internal fun preferredArtworkUrl(liveArtworkUrl: String?, stationArtworkUrl: String?): String? =
     liveArtworkUrl ?: stationArtworkUrl

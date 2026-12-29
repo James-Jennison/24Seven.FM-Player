@@ -10,7 +10,6 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -48,10 +47,9 @@ class Media3PlaybackController(
     private val appContext = context.applicationContext
     private val mainExecutor = ContextCompat.getMainExecutor(appContext)
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
-    private val networkRecovery = NetworkPlaybackRecovery(connectivityManager.hasValidatedDefaultNetwork())
-    private val stateFlow = MutableStateFlow(
-        PlaybackState(networkAvailable = networkRecovery.isNetworkUsable),
-    )
+    // Reconnecting belongs to the playback service; this is only what the Player reports about the network.
+    private var networkUsable = connectivityManager.hasValidatedDefaultNetwork()
+    private val stateFlow = MutableStateFlow(PlaybackState(networkAvailable = networkUsable))
     private var localAudioOutput = stateFlow.value.audioOutput
     private val audioOutputMonitor = AndroidAudioOutputMonitor(appContext) { output ->
         localAudioOutput = output
@@ -62,7 +60,8 @@ class Media3PlaybackController(
 
     private var controller: MediaController? = null
     private var selectedStation: Station? = null
-    private var playRequested = false
+    private val listening = LocalListening { castPlayback.recordLocalPlaybackIntent(it) }
+    private val playRequested get() = listening.playRequested
     private var playbackStartRequestedAtElapsedRealtimeMillis: Long? = null
     private val castNowPlayingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var castNowPlayingRefreshJob: Job? = null
@@ -86,30 +85,31 @@ class Media3PlaybackController(
     override val state: StateFlow<PlaybackState> = stateFlow.asStateFlow()
 
     private val listener = object : Player.Listener {
-        override fun onPlaybackStateChanged(playbackState: Int) = updateState()
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            // A pause from the notification, a headset, or lost audio focus also ends the listener's play request,
-            // so a later station change or the end of a Cast session does not start audio unasked.
-            if (!playWhenReady) playRequested = false
-            maybeRetryAfterNetworkRestored()
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            listening.onPlaybackStateChanged(playbackState)
+            val stoppedElsewhere = playbackState == Player.STATE_IDLE && controller?.playerError == null &&
+                !castPlayback.isCastSessionActive()
+            if (stoppedElsewhere) listening.onStoppedElsewhere()
             updateState()
         }
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = updateState()
 
-        override fun onPlayerError(error: PlaybackException) {
-            val waitingForNetwork = networkRecovery.onPlaybackError(
-                shouldResume = playRequested && (controller?.playWhenReady != false),
-            )
-            stateFlow.value = stateFlow.value.copy(
-                status = if (waitingForNetwork) PlaybackStatus.WaitingForNetwork else PlaybackStatus.Error,
-                errorMessage = error.message,
-                networkAvailable = networkRecovery.isNetworkUsable,
-            )
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            listening.onPlayWhenReadyChanged(playWhenReady)
+            updateState()
         }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            listening.onPlayingChanged(isPlaying)
+            updateState()
+        }
+
+        override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) = updateState()
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = updateState()
     }
     private val sessionListener = object : MediaController.Listener {
         override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
             updateSleepTimerState(extras)
+            updateState()
         }
 
         @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -118,9 +118,8 @@ class Media3PlaybackController(
             command: SessionCommand,
             args: Bundle,
         ) = if (command == SleepTimerSessionContract.expiredCommand) {
-            playRequested = false
             // The service stopped the local player; audio on a Cast device has to be stopped from here.
-            castPlayback.stop()
+            listening.onSleepTimerExpired(castPlayback::stop)
             updateSleepTimerState(controller.sessionExtras)
             updateState()
             Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -143,6 +142,8 @@ class Media3PlaybackController(
                     .onSuccess { connected ->
                         controller = connected
                         connected.addListener(listener)
+                        // The service may already be playing, started from Android Auto or the notification.
+                        listening.onPlayingChanged(connected.isPlaying)
                         if (!castPlayback.isCastSessionActive()) selectedStation?.let(::setStationMediaItems)
                         updateSleepTimerState(connected.sessionExtras)
                         updateState()
@@ -161,7 +162,6 @@ class Media3PlaybackController(
     override fun selectStation(station: Station) {
         if (selectedStation?.id == station.id) return
         stopCastNowPlayingRefresh()
-        networkRecovery.cancel()
         selectedStation = station
         castPlayback.selectStation(station)
         if (castPlayback.isCastSessionActive()) return
@@ -179,13 +179,12 @@ class Media3PlaybackController(
     }
 
     override fun play() {
-        playRequested = true
+        listening.play()
         if (castPlayback.play()) {
             updateState()
             return
         }
         beginPlaybackStartTiming()
-        castPlayback.recordLocalPlaybackIntent(true)
         val connected = controller
         if (connected == null) {
             stateFlow.value = stateFlow.value.copy(status = PlaybackStatus.Connecting)
@@ -199,23 +198,18 @@ class Media3PlaybackController(
     }
 
     override fun pause() {
-        playRequested = false
         playbackStartRequestedAtElapsedRealtimeMillis = null
-        networkRecovery.cancel()
-        if (castPlayback.pause()) return
-        castPlayback.recordLocalPlaybackIntent(false)
+        val pausedCast = castPlayback.pause()
+        listening.pause()
+        if (pausedCast) return
         controller?.pause()
         updateState()
     }
 
     override fun stop() {
-        playRequested = false
         playbackStartRequestedAtElapsedRealtimeMillis = null
-        networkRecovery.cancel()
         cancelSleepTimer()
-        if (castPlayback.stop()) return
-        castPlayback.recordLocalPlaybackIntent(false)
-        controller?.stop()
+        listening.stop(stopCast = castPlayback::stop, stopLocal = { controller?.stop() })
         updateState()
     }
 
@@ -293,16 +287,15 @@ class Media3PlaybackController(
             return
         }
 
-        val status = when {
-            connected.playerError != null && networkRecovery.isWaitingForNetwork -> PlaybackStatus.WaitingForNetwork
-            connected.playerError != null -> PlaybackStatus.Error
-            connected.playbackState == Player.STATE_BUFFERING && isFallbackStream(connected.currentMediaItem?.mediaId, selectedStation) -> PlaybackStatus.Retrying
-            connected.playbackState == Player.STATE_BUFFERING -> PlaybackStatus.Buffering
-            connected.isPlaying -> PlaybackStatus.Playing
-            connected.playbackState == Player.STATE_READY -> PlaybackStatus.Paused
-            playRequested -> PlaybackStatus.Connecting
-            else -> PlaybackStatus.Idle
-        }
+        val status = localPlaybackStatus(
+            playbackState = connected.playbackState,
+            isPlaying = connected.isPlaying,
+            hasError = connected.playerError != null,
+            isStopped = listening.isStopped,
+            recovery = RecoverySessionContract.phase(connected.sessionExtras),
+            playRequested = playRequested,
+            isFallback = isFallbackStream(connected.currentMediaItem?.mediaId, selectedStation),
+        )
         val streamStartDurationMillis = when {
             status != PlaybackStatus.Playing -> stateFlow.value.lastStreamStartDurationMillis
             playbackStartRequestedAtElapsedRealtimeMillis == null -> stateFlow.value.lastStreamStartDurationMillis
@@ -313,8 +306,8 @@ class Media3PlaybackController(
         stateFlow.value = stateFlow.value.copy(
             stationId = stationId,
             status = status,
-            errorMessage = connected.playerError?.message,
-            networkAvailable = networkRecovery.isNetworkUsable,
+            errorMessage = connected.playerError?.message.takeIf { status == PlaybackStatus.Error },
+            networkAvailable = networkUsable,
             lastStreamStartDurationMillis = streamStartDurationMillis,
             route = PlaybackRoute.Local,
             castDeviceName = null,
@@ -322,7 +315,6 @@ class Media3PlaybackController(
     }
 
     private fun stopLocalPlaybackForCast() {
-        networkRecovery.cancel()
         // Not controller.stop(): the service treats Stop as the listener ending the session and cancels the timer.
         controller?.sendCustomCommand(CastHandoffSessionContract.stopLocalPlaybackCommand, Bundle.EMPTY)
     }
@@ -349,6 +341,11 @@ class Media3PlaybackController(
             selectedStation?.let { station ->
                 setStationMediaItems(station)
             }
+        }
+        // Off the Cast route, including after a session that failed to start, the local player says what is heard.
+        if (snapshot.route == PlaybackRoute.Local && controller != null) {
+            updateState()
+            snapshot.errorMessage?.let { stateFlow.value = stateFlow.value.copy(errorMessage = it) }
         }
         syncCastNowPlayingRefresh(snapshot)
     }
@@ -391,29 +388,9 @@ class Media3PlaybackController(
 
     private fun dispatchNetworkState(isUsable: Boolean) {
         mainExecutor.execute {
-            val shouldRetry = networkRecovery.onNetworkStateChanged(isUsable)
-            val connected = controller
-            if (!isUsable && connected?.playerError != null) {
-                networkRecovery.onPlaybackError(
-                    shouldResume = playRequested && connected.playWhenReady,
-                )
-            }
-            if (shouldRetry) maybeRetryAfterNetworkRestored()
-            updateState()
+            networkUsable = isUsable
+            stateFlow.value = stateFlow.value.copy(networkAvailable = isUsable)
         }
-    }
-
-    private fun maybeRetryAfterNetworkRestored() {
-        if (!networkRecovery.isNetworkUsable || !networkRecovery.isWaitingForNetwork || !playRequested) return
-        val connected = controller ?: return
-        if (!connected.playWhenReady) return
-        networkRecovery.markRetryStarted()
-        stateFlow.value = stateFlow.value.copy(
-            status = PlaybackStatus.Connecting,
-            errorMessage = null,
-        )
-        connected.prepare()
-        connected.play()
     }
 
     private fun beginPlaybackStartTiming() {
@@ -438,14 +415,5 @@ internal fun isFallbackStream(mediaId: String?, station: Station?): Boolean {
 private fun MediaController.loadedStationId(): String? = currentMediaItem?.mediaId
     ?.substringBefore(':')
     ?.takeIf(String::isNotBlank)
-
-private fun ConnectivityManager.hasValidatedDefaultNetwork(): Boolean = activeNetwork
-    ?.let(::getNetworkCapabilities)
-    ?.hasValidatedInternet()
-    ?: false
-
-private fun NetworkCapabilities.hasValidatedInternet(): Boolean =
-    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
 private const val CastNowPlayingRefreshIntervalMillis = 30_000L

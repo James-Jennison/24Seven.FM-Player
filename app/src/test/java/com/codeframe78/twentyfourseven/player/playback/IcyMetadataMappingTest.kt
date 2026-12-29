@@ -133,4 +133,10 @@ class IcyMetadataMappingTest {
         assertTrue(shouldClearNowPlaying("death:0", "sst:0"))
         assertTrue(shouldClearNowPlaying(null, "death:0"))
     }
+
+    @Test
+    fun `only a reloaded playlist puts the track on air back on the item`() {
+        assertTrue(shouldReapplyNowPlaying(androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED))
+        assertFalse(shouldReapplyNowPlaying(androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
+    }
 }

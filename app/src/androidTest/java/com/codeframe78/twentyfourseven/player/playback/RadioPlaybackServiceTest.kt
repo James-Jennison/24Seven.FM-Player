@@ -82,6 +82,89 @@ class RadioPlaybackServiceTest {
     }
 
     @Test
+    fun mediaBrowserSearchIsAnswered() {
+        val answered = CountDownLatch(1)
+        var matches = -1
+        val token = SessionToken(context, ComponentName(context, RadioPlaybackService::class.java))
+        val browser = MediaBrowser.Builder(context, token)
+            .setListener(
+                object : MediaBrowser.Listener {
+                    override fun onSearchResultChanged(
+                        browser: MediaBrowser,
+                        query: String,
+                        itemCount: Int,
+                        params: androidx.media3.session.MediaLibraryService.LibraryParams?,
+                    ) {
+                        matches = itemCount
+                        answered.countDown()
+                    }
+                },
+            )
+            .buildAsync()
+            .get(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { browser.search("adagio", null) }
+            assertTrue(answered.await(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(matches == 1)
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { browser.release() }
+        }
+    }
+
+    /** A local one-second file stands in for a live stream that the server closes. */
+    @Test
+    fun anEndedStreamIsReopenedUntilStop() {
+        val stream = java.io.File(context.cacheDir, "ending-stream.wav").apply { writeBytes(silentWav(seconds = 1)) }
+        val controller = connectController()
+        val loads = CountDownLatch(2)
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                controller.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_READY) loads.countDown()
+                        }
+                    },
+                )
+                controller.setMediaItem(
+                    androidx.media3.common.MediaItem.Builder()
+                        .setMediaId("sst:0")
+                        .setUri(android.net.Uri.fromFile(stream))
+                        .build(),
+                )
+                controller.prepare()
+                controller.play()
+            }
+            assertTrue(loads.await(30L, TimeUnit.SECONDS))
+
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.stop() }
+            Thread.sleep(3_000L)
+            var state = Player.STATE_BUFFERING
+            var error: Any? = null
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                state = controller.playbackState
+                error = controller.playerError
+            }
+            assertTrue(state == Player.STATE_IDLE)
+            assertTrue(error == null)
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.release() }
+            stream.delete()
+        }
+    }
+
+    private fun silentWav(seconds: Int): ByteArray {
+        val sampleRate = 8_000
+        val dataSize = sampleRate * 2 * seconds
+        return java.nio.ByteBuffer.allocate(44 + dataSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVE".toByteArray())
+            .put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            .putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(dataSize)
+            .array()
+    }
+
+    @Test
     fun customCommandStartsTimerAndManualStopCancelsIt() {
         context.getSharedPreferences(SLEEP_TIMER_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         val controller = connectController()

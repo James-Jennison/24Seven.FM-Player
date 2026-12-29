@@ -1,6 +1,8 @@
 package com.codeframe78.twentyfourseven.player.playback
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +22,20 @@ class NetworkPlaybackRecoveryTest {
     }
 
     @Test
-    fun `online server failure does not schedule automatic retry`() {
+    fun `retries with a usable network back off and then end`() {
+        val recovery = NetworkPlaybackRecovery(initialNetworkUsable = true)
+
+        val delays = generateSequence(recovery::nextRetryDelayMillis).toList()
+
+        assertEquals(NetworkPlaybackRecovery.DEFAULT_RETRY_DELAYS_MILLIS, delays)
+        assertEquals(delays.sorted(), delays)
+        assertNull(recovery.nextRetryDelayMillis())
+        recovery.cancel()
+        assertEquals(delays.first(), recovery.nextRetryDelayMillis())
+    }
+
+    @Test
+    fun `online server failure does not wait for the network`() {
         val recovery = NetworkPlaybackRecovery(initialNetworkUsable = true)
 
         assertFalse(recovery.onPlaybackError(shouldResume = true))
