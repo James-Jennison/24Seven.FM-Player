@@ -513,7 +513,11 @@ internal fun MembersDialog(state: MainUiState, actions: StationExtrasActions) {
                         }
                         members.members.isEmpty() -> item {
                             Text(
-                                if (members.query.isBlank()) "No members were listed." else "No member matches \"${members.query}\".",
+                                when {
+                                    members.hiddenBlockedMembers > 0 -> "Members you blocked are hidden."
+                                    members.query.isBlank() -> "No members were listed."
+                                    else -> "No member matches \"${members.query}\"."
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

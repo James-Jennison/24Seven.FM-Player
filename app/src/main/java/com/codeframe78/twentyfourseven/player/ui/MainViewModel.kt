@@ -1247,10 +1247,12 @@ private fun StationExtrasState.withCommunityVisibility(
     },
     members = if (safety.canViewCommunityContent) {
         val online = members.online.filterNot { safety.blocks(stationId, it) }
+        val listed = members.members.filterNot { safety.isBlocked(stationId, it.username) }
         members.copy(
             online = online,
-            members = members.members.filterNot { safety.isBlocked(stationId, it.username) },
+            members = listed,
             hiddenBlockedOnline = members.online.size - online.size,
+            hiddenBlockedMembers = members.members.size - listed.size,
         )
     } else {
         MembersState()

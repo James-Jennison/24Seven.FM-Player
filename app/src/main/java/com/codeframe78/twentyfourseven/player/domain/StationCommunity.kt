@@ -93,6 +93,8 @@ data class MembersState(
     val stationSide: Boolean = false,
     /** Online members left out because the listener blocked them. */
     val hiddenBlockedOnline: Int = 0,
+    /** Listed members left out for the same reason. */
+    val hiddenBlockedMembers: Int = 0,
 )
 
 /** One line of the station's calendar: a theme day, a composer's birthday, or a member's birthday. */

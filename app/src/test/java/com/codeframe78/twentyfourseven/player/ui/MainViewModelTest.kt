@@ -1084,6 +1084,7 @@ class MainViewModelTest {
         assertEquals(listOf("Visible Listener"), blocked.albumReviews.reviews.map { it.author })
         assertEquals(listOf("Visible Listener"), blocked.members.online.map { it.username })
         assertEquals(listOf("Visible Listener"), blocked.members.members.map { it.username })
+        assertEquals(1, blocked.members.hiddenBlockedMembers)
 
         viewModel.confirmSongRequest("")
         advanceUntilIdle()
