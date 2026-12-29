@@ -101,6 +101,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -384,12 +385,22 @@ private fun RadioAppContent(
     trackActions: TrackActions,
 ) {
     var showTerms by rememberSaveable { mutableStateOf(false) }
+    // One place holds what each tab has typed or chosen while another tab is shown.
+    val destinationStates = rememberSaveableStateHolder()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (usesNavigationRail(maxWidth, maxHeight)) {
-            TabletShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, trackActions = trackActions) { showTerms = true }
-        } else {
-            PhoneShell(state, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onConfirmRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, isCoverDisplay = isCoverDisplayWindow(maxWidth, maxHeight), onOpenAppGuide = onOpenAppGuide, trackActions = trackActions) { showTerms = true }
+        val usesRail = usesNavigationRail(maxWidth, maxHeight)
+        val isCoverDisplay = !usesRail && isCoverDisplayWindow(maxWidth, maxHeight)
+        AppShell(state, usesRail, isCoverDisplay, onSelectDestination, onPlay, onPause) { padding ->
+            destinationStates.SaveableStateProvider(state.destination.name) {
+                DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, { showTerms = true }, isCoverDisplay, trackActions)
+            }
         }
+        if (state.destination != MainDestination.Favorites && state.album == null) {
+            RequestResultDialog(state, onCancelRequest)
+        }
+        MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
+        // One confirmation for every place a request can start from; it opens last, so it sits above those screens.
+        RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest) { showTerms = true }
     }
     if (showTerms) {
         CommunityTermsDialog(
@@ -405,99 +416,100 @@ private fun RadioAppContent(
     AlbumRatingDialog(state, trackActions)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The frame around every destination: a navigation rail on wide windows, a navigation bar otherwise. The
+ * destination is composed from this one place whatever the window's shape, so turning or unfolding the device does
+ * not lose what was typed or chosen on it.
+ */
 @Composable
-private fun PhoneShell(
+private fun AppShell(
     state: MainUiState,
-    onSelectStation: (StationId) -> Unit,
+    usesRail: Boolean,
+    isCoverDisplay: Boolean,
     onSelectDestination: (MainDestination) -> Unit,
     onPlay: () -> Unit,
     onPause: () -> Unit,
-    onStop: () -> Unit,
-    sleepTimerActions: SleepTimerActions,
-    audioOutputActions: AudioOutputActions,
-    diagnosticUi: DiagnosticUi,
-    feedbackUi: FeedbackUi,
-    onRefreshQueue: () -> Unit,
-    onRefreshFavorites: () -> Unit,
-    onRefreshListenerActivity: () -> Unit,
-    onRefreshChat: () -> Unit,
-    onSendChatMessage: (String) -> Unit,
-    onLoadChatEmoticons: () -> Unit,
-    onRefreshAuth: (StationId) -> Unit,
-    onSignIn: (StationId, String, String, String) -> Unit,
-    onSignOut: (StationId) -> Unit,
-    onSearchRequests: (String, RequestSearchField) -> Unit,
-    onSuggestRequest: (RequestSuggestionMode) -> Unit,
-    onOpenRequestAlbum: (RequestSearchTarget) -> Unit,
-    onPrepareRequest: (String) -> Unit,
-    onPrepareFavoriteRequest: (FavoriteTrack) -> Unit,
-    onCancelRequest: () -> Unit,
-    onConfirmRequest: (String) -> Unit,
-    onUseLastStationAtStartup: () -> Unit,
-    onSetStartupStation: (StationId) -> Unit,
-    onOpenStationPage: (StationPage) -> Unit,
-    communitySafetyActions: CommunitySafetyActions,
-    isCoverDisplay: Boolean,
-    onOpenAppGuide: () -> Unit,
-    trackActions: TrackActions,
-    onReviewTerms: () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
 ) {
     val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
-    Scaffold(
-        topBar = {
-            if (!isCoverDisplay) {
-                StationTopBar(state)
+    Row(Modifier.fillMaxSize()) {
+        if (usesRail) {
+            NavigationRail(Modifier.fillMaxHeight().testTag("tablet_navigation_rail")) {
+                Spacer(Modifier.height(12.dp))
+                val unreadMessages = state.privateMessages?.unreadCount ?: 0
+                val accent = stationPalette(state.selectedStation?.id).themedAccent()
+                navigationItems.forEach { item ->
+                    NavigationRailItem(
+                        selected = state.destination == item.destination,
+                        onClick = { onSelectDestination(item.destination) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                            selectedTextColor = accent,
+                            indicatorColor = accent.copy(alpha = 0.22f),
+                        ),
+                        icon = { NavigationItemIcon(item, unreadMessages) },
+                        label = if (showNavigationLabels) {
+                            {
+                                Text(
+                                    item.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
+                    )
+                }
             }
-        },
-        bottomBar = {
-            if (isCoverDisplay) {
+            VerticalDivider(Modifier.fillMaxHeight())
+        }
+        Scaffold(
+            modifier = Modifier.weight(1f),
+            topBar = {
+                if (!isCoverDisplay) {
+                    StationTopBar(state)
+                }
+            },
+            bottomBar = {
                 if (state.destination != MainDestination.Player) {
                     PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
                 }
-            } else {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
-                }
-                NavigationBar(Modifier.testTag("phone_navigation_bar")) {
-                    val unreadMessages = state.privateMessages?.unreadCount ?: 0
-                    val accent = stationPalette(state.selectedStation?.id).themedAccent()
-                    navigationItems.forEach { item ->
-                        NavigationBarItem(
-                            selected = state.destination == item.destination,
-                            onClick = { onSelectDestination(item.destination) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                selectedTextColor = accent,
-                                indicatorColor = accent.copy(alpha = 0.22f),
-                            ),
-                            icon = { NavigationItemIcon(item, unreadMessages) },
-                            label = if (showNavigationLabels) {
-                                {
-                                    Text(
-                                        item.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
-                        )
+                if (!usesRail && !isCoverDisplay) {
+                    NavigationBar(Modifier.testTag("phone_navigation_bar")) {
+                        val unreadMessages = state.privateMessages?.unreadCount ?: 0
+                        val accent = stationPalette(state.selectedStation?.id).themedAccent()
+                        navigationItems.forEach { item ->
+                            NavigationBarItem(
+                                selected = state.destination == item.destination,
+                                onClick = { onSelectDestination(item.destination) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedTextColor = accent,
+                                    indicatorColor = accent.copy(alpha = 0.22f),
+                                ),
+                                icon = { NavigationItemIcon(item, unreadMessages) },
+                                label = if (showNavigationLabels) {
+                                    {
+                                        Text(
+                                            item.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
+                            )
+                        }
                     }
                 }
-            }
-        },
-    ) { padding ->
-        DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, isCoverDisplay, trackActions)
+            },
+            content = content,
+        )
     }
-    if (state.destination != MainDestination.Favorites && state.album == null) {
-        RequestResultDialog(state, onCancelRequest)
-    }
-    MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
-    // One confirmation for every place a request can start from; it opens last, so it sits above those screens.
-    RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest, onReviewTerms)
 }
 
 /**
@@ -515,94 +527,6 @@ private fun isCoverDisplayWindow(maxWidth: androidx.compose.ui.unit.Dp, maxHeigh
     if (maxWidth > 480.dp || maxHeight > 480.dp) return false
     val aspectRatio = maxWidth.value / maxHeight.value
     return aspectRatio in 0.8f..1.5f
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabletShell(
-    state: MainUiState,
-    onSelectStation: (StationId) -> Unit,
-    onSelectDestination: (MainDestination) -> Unit,
-    onPlay: () -> Unit,
-    onPause: () -> Unit,
-    onStop: () -> Unit,
-    sleepTimerActions: SleepTimerActions,
-    audioOutputActions: AudioOutputActions,
-    diagnosticUi: DiagnosticUi,
-    feedbackUi: FeedbackUi,
-    onRefreshQueue: () -> Unit,
-    onRefreshFavorites: () -> Unit,
-    onRefreshListenerActivity: () -> Unit,
-    onRefreshChat: () -> Unit,
-    onSendChatMessage: (String) -> Unit,
-    onLoadChatEmoticons: () -> Unit,
-    onRefreshAuth: (StationId) -> Unit,
-    onSignIn: (StationId, String, String, String) -> Unit,
-    onSignOut: (StationId) -> Unit,
-    onSearchRequests: (String, RequestSearchField) -> Unit,
-    onSuggestRequest: (RequestSuggestionMode) -> Unit,
-    onOpenRequestAlbum: (RequestSearchTarget) -> Unit,
-    onPrepareRequest: (String) -> Unit,
-    onPrepareFavoriteRequest: (FavoriteTrack) -> Unit,
-    onCancelRequest: () -> Unit,
-    onConfirmRequest: (String) -> Unit,
-    onUseLastStationAtStartup: () -> Unit,
-    onSetStartupStation: (StationId) -> Unit,
-    onOpenStationPage: (StationPage) -> Unit,
-    communitySafetyActions: CommunitySafetyActions,
-    onOpenAppGuide: () -> Unit,
-    trackActions: TrackActions,
-    onReviewTerms: () -> Unit,
-) {
-    val showNavigationLabels = LocalDensity.current.fontScale <= 1.5f
-    Row(Modifier.fillMaxSize()) {
-        NavigationRail(Modifier.fillMaxHeight().testTag("tablet_navigation_rail")) {
-            Spacer(Modifier.height(12.dp))
-            val unreadMessages = state.privateMessages?.unreadCount ?: 0
-            val accent = stationPalette(state.selectedStation?.id).themedAccent()
-            navigationItems.forEach { item ->
-                NavigationRailItem(
-                    selected = state.destination == item.destination,
-                    onClick = { onSelectDestination(item.destination) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                        selectedTextColor = accent,
-                        indicatorColor = accent.copy(alpha = 0.22f),
-                    ),
-                    icon = { NavigationItemIcon(item, unreadMessages) },
-                    label = if (showNavigationLabels) {
-                        {
-                            Text(
-                                item.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.semantics { contentDescription = navigationItemDescription(item, unreadMessages) },
-                )
-            }
-        }
-        VerticalDivider(Modifier.fillMaxHeight())
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            topBar = { StationTopBar(state) },
-            bottomBar = {
-                if (state.destination != MainDestination.Player) {
-                    PersistentMiniPlayer(state, onSelectDestination, onPlay, onPause)
-                }
-            },
-        ) { padding ->
-            DestinationContent(state, padding, onSelectStation, onSelectDestination, onPlay, onPause, onStop, sleepTimerActions, audioOutputActions, diagnosticUi, feedbackUi, onRefreshQueue, onRefreshFavorites, onRefreshListenerActivity, onRefreshChat, onSendChatMessage, onLoadChatEmoticons, onRefreshAuth, onSignIn, onSignOut, onSearchRequests, onSuggestRequest, onOpenRequestAlbum, onPrepareRequest, onPrepareFavoriteRequest, onCancelRequest, onUseLastStationAtStartup, onSetStartupStation, onOpenStationPage, communitySafetyActions, onOpenAppGuide, onReviewTerms, trackActions = trackActions)
-        }
-        if (state.destination != MainDestination.Favorites && state.album == null) {
-            RequestResultDialog(state, onCancelRequest)
-        }
-        MemberFavoritesDialog(state, LocalStationExtrasActions.current, onPrepareFavoriteRequest)
-        RequestConfirmationDialog(state, onCancelRequest, onConfirmRequest, onReviewTerms)
-    }
 }
 
 /** The station is the headline: its logo and its full name, which always stays on one line and is never broken up. */

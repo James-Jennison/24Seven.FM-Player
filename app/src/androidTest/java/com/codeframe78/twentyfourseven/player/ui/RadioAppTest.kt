@@ -2101,6 +2101,51 @@ class RadioAppTest {
         composeRule.runOnIdle { assertTrue(dismissed) }
     }
 
+    @Test
+    fun whatWasTypedOnATabSurvivesAnotherTabAndATurnOfTheDevice() {
+        var width by mutableStateOf(400.dp)
+        var height by mutableStateOf(800.dp)
+        var destination by mutableStateOf(MainDestination.Favorites)
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.requiredSize(width, height)) {
+                    RadioApp(
+                        state = sampleState().copy(
+                            destination = destination,
+                            auth = AuthState(station.id, AuthStatus.SignedIn, "Listener"),
+                            favorites = FavoriteTracksState(
+                                station.id,
+                                FavoriteTracksLoadStatus.Ready,
+                                tracks = listOf(FavoriteTrack(1, "Opening", "Album", "Composer", songId = "11")),
+                            ),
+                        ),
+                        onSelectStation = {},
+                        onSelectDestination = { destination = it },
+                        onPlay = {},
+                        onPause = {},
+                        onStop = {},
+                        onRefreshQueue = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Filter favorites").performTextInput("Open")
+
+        composeRule.runOnUiThread { destination = MainDestination.Queue }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { destination = MainDestination.Favorites }
+
+        composeRule.onNodeWithContentDescription("Clear filter").assertExists()
+
+        composeRule.runOnUiThread {
+            width = 800.dp
+            height = 400.dp
+        }
+
+        composeRule.onNodeWithTag("tablet_navigation_rail").assertExists()
+        composeRule.onNodeWithContentDescription("Clear filter").assertExists()
+    }
+
     private fun sampleState() = MainUiState(
         stations = listOf(station),
         selectedStation = station,

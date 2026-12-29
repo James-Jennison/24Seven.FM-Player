@@ -1,6 +1,7 @@
 package com.codeframe78.twentyfourseven.player.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import org.junit.Assert.assertEquals
@@ -11,6 +12,7 @@ class StationPaletteTest {
     private val stations = listOf("sst", "1980s", "afm", "dfm", "efm")
     private val darkSurface = Color(0xFF0E0B14)
     private val lightSurface = Color(0xFFFFF8FC)
+    private val lightTextVariant = Color(0xFF4D454F)
     private val onDarkAccent = Color(0xFF1C1424)
 
     private fun contrast(a: Color, b: Color): Float {
@@ -47,6 +49,25 @@ class StationPaletteTest {
             val p = stationPalette(StationId(it))
             assertTrue("$it accent on light", contrast(p.accentOnLight, lightSurface) >= 4.5f)
             assertTrue("$it white on accent fill", contrast(Color.White, p.accentOnLight) >= 4.5f)
+        }
+    }
+
+    @Test
+    fun `the light theme Player tint leaves the station name and text readable`() {
+        (stations + "unknown").forEach {
+            val p = stationPalette(StationId(it))
+            val top = p.glow.copy(alpha = playerGlowAlpha(darkTheme = false)).compositeOver(lightSurface)
+            assertTrue("$it name over the tint", contrast(p.accentOnLight, top) >= 4.5f)
+            assertTrue("$it text over the tint", contrast(lightTextVariant, top) >= 4.5f)
+        }
+    }
+
+    @Test
+    fun `the selected station card's text is readable on the station's dark colour`() {
+        stations.forEach {
+            val p = stationPalette(StationId(it))
+            assertTrue("$it name on card", contrast(p.accent, p.glow) >= 4.5f)
+            assertTrue("$it description on card", contrast(selectedCardDetailColor.compositeOver(p.glow), p.glow) >= 4.5f)
         }
     }
 }

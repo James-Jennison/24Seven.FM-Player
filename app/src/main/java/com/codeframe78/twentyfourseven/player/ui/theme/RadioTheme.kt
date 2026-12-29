@@ -88,6 +88,15 @@ data class StationPalette(
     val accentOnLight: Color = accent,
 )
 
+/** The small print on a station card filled with that station's dark [StationPalette.glow], in either theme. */
+val selectedCardDetailColor: Color = Color.White.copy(alpha = 0.88f)
+
+/**
+ * How strongly the station's dark glow tints the top of the Player. The light theme takes only a trace of it, so
+ * the dark station name drawn over it stays readable.
+ */
+fun playerGlowAlpha(darkTheme: Boolean): Float = if (darkTheme) 0.62f else 0.08f
+
 @Composable
 fun StationPalette.themedAccent(): Color = if (isSystemInDarkTheme()) accent else accentOnLight
 

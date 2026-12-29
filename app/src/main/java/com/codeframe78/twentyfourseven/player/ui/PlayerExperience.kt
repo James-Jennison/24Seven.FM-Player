@@ -118,6 +118,8 @@ import com.codeframe78.twentyfourseven.player.domain.StationId
 import com.codeframe78.twentyfourseven.player.domain.StreamFormat
 import com.codeframe78.twentyfourseven.player.playback.setUpCastRouteButton
 import com.codeframe78.twentyfourseven.player.ui.theme.StationPalette
+import com.codeframe78.twentyfourseven.player.ui.theme.playerGlowAlpha
+import com.codeframe78.twentyfourseven.player.ui.theme.selectedCardDetailColor
 import com.codeframe78.twentyfourseven.player.ui.theme.stationPalette
 
 private val ExpandedPlayerBreakpoint = 840.dp
@@ -168,7 +170,7 @@ internal fun AdaptivePlayerScreen(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        palette.glow.copy(alpha = 0.62f),
+                        palette.glow.copy(alpha = playerGlowAlpha(isSystemInDarkTheme())),
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background,
                     ),
@@ -561,7 +563,7 @@ private fun ExpandedLandscapeStationSelector(
                                     station.description,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selected) {
-                                        Color.White.copy(alpha = 0.88f)
+                                        selectedCardDetailColor
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
@@ -1142,7 +1144,7 @@ private fun SleepTimerControl(state: MainUiState, actions: SleepTimerActions) {
 }
 
 @Composable
-private fun SleepTimerDialog(
+internal fun SleepTimerDialog(
     isAdjusting: Boolean,
     onSet: (Long) -> Unit,
     onCancel: (() -> Unit)? = null,
@@ -1155,7 +1157,8 @@ private fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isAdjusting) "Adjust sleep timer" else "Set sleep timer") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // A short window or large text must still reach the custom-minutes field.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Playback stops when the countdown ends, even if the app is in the background.")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SleepTimerPresetsMinutes) { minutes ->
@@ -1287,14 +1290,15 @@ private fun StationSelector(
                 ) {
                     Text(
                         station.shortName,
-                        color = palette.themedAccent(),
+                        // The selected card is the station's dark colour in both themes.
+                        color = if (selected) palette.accent else palette.themedAccent(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
                     Text(
                         station.description,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selected) selectedCardDetailColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

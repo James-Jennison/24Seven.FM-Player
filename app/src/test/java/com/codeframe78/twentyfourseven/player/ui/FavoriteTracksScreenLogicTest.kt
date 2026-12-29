@@ -1,5 +1,6 @@
 package com.codeframe78.twentyfourseven.player.ui
 
+import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,5 +21,15 @@ class FavoriteTracksScreenLogicTest {
         assertEquals("2 matches in 50 tracks loaded", favoriteCountLabel(2, 50, null, filtered = true, hasMore = true))
         assertEquals("50 of 1500 tracks loaded", favoriteCountLabel(50, 50, 1500, filtered = false, hasMore = true))
         assertEquals("50 tracks", favoriteCountLabel(50, 50, null, filtered = false))
+    }
+
+    @Test
+    fun `rows the station repeats still get a list key of their own`() {
+        val repeated = FavoriteTrack(5, "Theme", "Album", "Composer")
+        val numbered = FavoriteTrack(6, "Other", "Album", "Composer", songId = "5")
+
+        val keys = favoriteRowKeys("ranked", listOf(repeated, repeated, numbered, repeated))
+
+        assertEquals(4, keys.toSet().size)
     }
 }

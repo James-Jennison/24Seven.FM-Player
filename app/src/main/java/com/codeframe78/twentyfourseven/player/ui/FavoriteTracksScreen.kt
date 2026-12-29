@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.LaunchedEffect
@@ -105,6 +106,7 @@ internal fun FavoriteTracksScreen(
         }
         matchingTracks.sortedForFavorites(sortOrder)
     }
+    val visibleKeys = remember(visibleTracks) { favoriteRowKeys("all", visibleTracks) }
 
     Box(Modifier.fillMaxSize()) {
         RefreshableBox(
@@ -279,10 +281,7 @@ internal fun FavoriteTracksScreen(
                             )
                         }
                     }
-                    items(
-                        items = visibleTracks,
-                        key = { track -> "${track.position}-${track.requestTrack?.songId ?: track.title}" },
-                    ) { track ->
+                    itemsIndexed(items = visibleTracks, key = { index, _ -> visibleKeys[index] }) { _, track ->
                         FavoriteTrackCard(
                             track = track,
                             canRequest = state.selectedStation?.capabilities?.supportsRequests == true &&
@@ -442,6 +441,20 @@ internal fun favoriteManagement(
 internal fun canMoveDown(index: Int, loaded: Int, hasMore: Boolean): Boolean =
     index >= 0 && (index < loaded - 1 || hasMore)
 
+/**
+ * One list key per row. A key used twice stops the app, and the station's pages decide what the rows hold, so a row
+ * that repeats another is told apart by how many came before it.
+ */
+internal fun favoriteRowKeys(prefix: String, tracks: List<FavoriteTrack>): List<String> {
+    val seen = HashMap<String, Int>()
+    return tracks.map { track ->
+        val row = "$prefix-${track.position}-${track.songId ?: track.title}"
+        val before = seen.getOrDefault(row, 0)
+        seen[row] = before + 1
+        if (before == 0) row else "$row#$before"
+    }
+}
+
 /** The member's favorites in their own ranked order, as the station's profile page lists them, 50 at a time. */
 private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareRequest: (FavoriteTrack) -> Unit) {
     val ranked = state.favorites?.ranked ?: return
@@ -485,7 +498,8 @@ private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareReque
             }
         }
     }
-    items(items = ranked.tracks, key = { track -> "ranked-${track.position}-${track.songId}" }) { track ->
+    val rankedKeys = favoriteRowKeys("ranked", ranked.tracks)
+    itemsIndexed(items = ranked.tracks, key = { index, _ -> rankedKeys[index] }) { _, track ->
         FavoriteTrackCard(
             track = track,
             canRequest = station.capabilities.supportsRequests && state.requests?.status != SongRequestLoadStatus.Submitting,

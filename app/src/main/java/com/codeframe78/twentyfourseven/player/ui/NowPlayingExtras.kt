@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -285,7 +287,8 @@ internal fun AlbumRatingDialog(state: MainUiState, actions: TrackActions) {
         modifier = Modifier.testTag("album_rating_dialog"),
         title = { Text("Rate this album") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A short window or large text must still reach the last rating.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rating.albumTitle?.let { Text(it, fontWeight = FontWeight.SemiBold) }
                 rating.artist?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 currentRatingLine(rating.currentRating, rating.voteCount)?.let { line ->
