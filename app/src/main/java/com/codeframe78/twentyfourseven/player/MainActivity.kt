@@ -436,6 +436,8 @@ class MainActivity : AppCompatActivity() {
                                 lifecycleScope.launch { container.appGuideRepository.markCurrentVersionComplete() }
                             }
                             manualGuideOpen = false
+                            // The button says so: it starts the station picked above.
+                            viewModel.play()
                         },
                     )
                 }

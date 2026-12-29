@@ -110,7 +110,7 @@ internal fun AppGuideDialog(
                                 .semantics { heading() },
                         )
                         Text(
-                            "Five live stations, one player. Press Play on the station you choose; Queue, requests and " +
+                            "Five live stations, one player. Choose one and start listening; Queue, requests and " +
                                 "Chat appear when that station offers them, and you can change station any time from " +
                                 "the cards under the artwork or by swiping it.",
                             style = MaterialTheme.typography.bodyLarge,

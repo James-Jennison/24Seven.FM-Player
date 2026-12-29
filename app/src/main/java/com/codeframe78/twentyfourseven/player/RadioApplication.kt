@@ -63,7 +63,8 @@ class RadioApplication : Application(), SingletonImageLoader.Factory {
 
     /**
      * Animated pictures play as the station's own page plays them from Android 9. The only GIF decoder for older
-     * versions redraws the whole screen on every frame for as long as a GIF is visible, so there GIFs stand still. That decoder registers itself, so the loader's parts are listed here instead.
+     * versions redraws the whole screen on every frame for as long as a GIF is visible, so there GIFs stand still. That
+     * decoder registers itself, so the loader's parts are listed here instead.
      */
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
         .serviceLoaderEnabled(false)
