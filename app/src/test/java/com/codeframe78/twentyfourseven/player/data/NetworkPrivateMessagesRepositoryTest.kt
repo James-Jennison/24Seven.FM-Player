@@ -1,6 +1,7 @@
 package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.PrivateMessagesState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -284,11 +285,33 @@ class NetworkPrivateMessagesRepositoryTest {
         assertEquals("short", trimQuotedPrefill("short"))
     }
 
+    @Test
+    fun `a send that ends after sign-out leaves the next draft alone`() = runTest {
+        val endings = listOf(null, IOException("offline"), PrivateMessagesRefusedException(), CancellationException())
+        for (ending in endings) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = NetworkPrivateMessagesRepository(FakeRemote(sendFailure = ending, sendGate = gate))
+            repository.beginMessage(station, "Listener")
+            val sending = launch { repository.send(station, "Subject", "Old words") }
+            runCurrent()
+            repository.clear(station)
+            repository.beginMessage(station, "Listener")
+            val draft = repository.observeMessages(station).first().compose
+
+            gate.complete(Unit)
+            sending.join()
+
+            assertEquals(PrivateMessageComposeStatus.Ready, draft?.status)
+            assertEquals("$ending", draft, repository.observeMessages(station).first().compose)
+        }
+    }
+
     private class FakeRemote(
         private val folderFailure: Exception? = null,
         private val form: PrivateMessageForm? = PrivateMessageForm("Listener", "Re: Hello", "", listOf("u" to "57", "op" to "sendmsg"), "1"),
         private val sendFailure: Exception? = null,
         private val gate: CompletableDeferred<Unit>? = null,
+        private val sendGate: CompletableDeferred<Unit>? = null,
     ) : PrivateMessagesRemoteDataSource {
         var sent = 0
         var folderLoads = 0
@@ -322,6 +345,7 @@ class NetworkPrivateMessagesRepositoryTest {
             body: String,
         ): PrivateMessageSendOutcome {
             sent++
+            sendGate?.await()
             sendFailure?.let { throw it }
             return PrivateMessageSendOutcome.Sent
         }
