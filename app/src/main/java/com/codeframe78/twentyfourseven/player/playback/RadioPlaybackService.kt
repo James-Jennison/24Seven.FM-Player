@@ -96,7 +96,7 @@ class RadioPlaybackService : MediaLibraryService() {
                 recovery.phase == RecoveryPhase.Reconnecting || recovery.phase == RecoveryPhase.WaitingForNetwork
             },
             isStopped = { recovery.isStopped },
-            onStop = { recovery.onStopped() },
+            onStop = ::onLocalPlaybackStopped,
         )
     }
     private lateinit var recovery: LiveStreamRecovery
@@ -314,7 +314,7 @@ class RadioPlaybackService : MediaLibraryService() {
                     Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 } else {
                     // The audio continues on the Cast device, so an active sleep timer keeps running.
-                    recovery.onStopped()
+                    onLocalPlaybackStopped()
                     player.stop()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -501,9 +501,16 @@ class RadioPlaybackService : MediaLibraryService() {
         sleepTimerJob = null
         clearPersistedSleepTimer()
         publishSleepTimer(null, 0L)
-        recovery.onStopped()
+        onLocalPlaybackStopped()
         player.stop()
         mediaSession.broadcastCustomCommand(SleepTimerSessionContract.expiredCommand, Bundle.EMPTY)
+    }
+
+    /** The stopped stream's track is no longer on air here, so nothing more is read or shown for it. */
+    private fun onLocalPlaybackStopped() {
+        recovery.onStopped()
+        liveTrack.clear()
+        upNextJob?.cancel()
     }
 
     private fun clearPersistedSleepTimer() {
