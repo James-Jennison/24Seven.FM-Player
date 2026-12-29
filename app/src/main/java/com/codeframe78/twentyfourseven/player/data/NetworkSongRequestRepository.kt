@@ -297,12 +297,12 @@ internal class NetworkSongRequestRepository(
 
     /**
      * Like runCatching, but a cancelled read stays cancelled and leaves the screen as it was [before] the read,
-     * with no error.
+     * without adding an error.
      */
     private inline fun <T> read(stationId: StationId, before: SongRequestState, block: () -> T): Result<T> =
         runCatching(block).onFailure { failure ->
             if (failure is CancellationException) {
-                update(stationId) { before.copy(pendingRequest = null, errorMessage = null, notice = null) }
+                update(stationId) { before.copy(pendingRequest = null) }
                 throw failure
             }
         }
