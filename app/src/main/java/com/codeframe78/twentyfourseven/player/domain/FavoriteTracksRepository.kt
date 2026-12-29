@@ -53,6 +53,10 @@ data class RankedFavoritesState(
     val hasMore: Boolean = false,
     /** True when the last attempt to read the next page failed; the pages already read stay. */
     val moreFailed: Boolean = false,
+    /** True while the status is Loading because the next page is being read, not the list again. */
+    val loadingMore: Boolean = false,
+    /** True when the last attempt to read the ranking again failed; the rows are from an earlier read. */
+    val refreshFailed: Boolean = false,
 )
 
 data class FavoriteTracksState(
@@ -98,9 +102,13 @@ interface FavoriteTracksRepository {
     suspend fun changeFavorite(stationId: StationId, songId: String, change: FavoriteChange)
 
     /**
-     * Sends one change for the ranked track at [position] when the ranked list names no song number for it, which is
+     * Sends one change for the ranked row [track] when the ranked list names no song number for it, which is
      * the case for a track that cannot be requested now. The number is read from the track's album page first.
+     * Nothing is sent when another track is now in that row.
      */
-    suspend fun changeRankedFavorite(stationId: StationId, position: Int, change: FavoriteChange)
+    suspend fun changeRankedFavorite(stationId: StationId, track: FavoriteTrack, change: FavoriteChange)
+
+    /** Forgets the lists read, after the favorites changed elsewhere in the app, so they are read again when shown. */
+    suspend fun invalidate(stationId: StationId)
     suspend fun clear(stationId: StationId)
 }

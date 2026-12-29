@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,10 +73,14 @@ internal class NetworkStationExtrasRepository(
         val state = state(stationId.canonicalized())
         state.update { it.copy(memberFavorites = MemberFavoritesState(MemberFavoritesStatus.Loading, memberName)) }
         val loaded = try {
+            val page = remote.memberFavorites(state.value.stationId, memberNumber)
             MemberFavoritesState(
                 MemberFavoritesStatus.Ready,
                 memberName,
-                remote.memberFavorites(state.value.stationId, memberNumber),
+                page.tracks,
+                memberNumber = memberNumber,
+                nextPage = page.nextPage.takeIf { page.tracks.isNotEmpty() },
+                totalTracks = page.totalTracks,
             )
         } catch (cancellation: CancellationException) {
             state.update {
@@ -88,6 +93,40 @@ internal class NetworkStationExtrasRepository(
             MemberFavoritesState(MemberFavoritesStatus.Error, memberName)
         }
         state.update { if (it.memberFavorites.isLoading(memberName)) it.copy(memberFavorites = loaded) else it }
+    }
+
+    override suspend fun loadMoreMemberFavorites(stationId: StationId) {
+        val state = state(stationId.canonicalized())
+        val before = state.getAndUpdate {
+            val list = it.memberFavorites
+            if (list.canLoadMore()) it.copy(memberFavorites = list.copy(loadingMore = true, moreFailed = false)) else it
+        }.memberFavorites
+        if (!before.canLoadMore()) return
+        val next = before.nextPage ?: return
+        // Applied only to the same member's list still waiting for this page.
+        fun finish(transform: (MemberFavoritesState) -> MemberFavoritesState) = state.update {
+            val list = it.memberFavorites
+            val waiting = list.loadingMore && list.memberNumber == before.memberNumber && list.nextPage == next
+            if (waiting) it.copy(memberFavorites = transform(list)) else it
+        }
+        try {
+            val page = remote.memberFavorites(state.value.stationId, before.memberNumber, next)
+            finish {
+                it.copy(
+                    tracks = mergeFavoritePage(it.tracks, page.tracks),
+                    nextPage = page.nextPage.takeIf { number -> page.tracks.isNotEmpty() && number != null && number > next },
+                    totalTracks = page.totalTracks ?: it.totalTracks,
+                    loadingMore = false,
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            finish { it.copy(loadingMore = false) }
+            throw cancellation
+        } catch (_: FavoritesAuthenticationRequiredException) {
+            finish { MemberFavoritesState(MemberFavoritesStatus.SignInRequired, it.memberName) }
+        } catch (_: Exception) {
+            finish { it.copy(loadingMore = false, moreFailed = true) }
+        }
     }
 
     override suspend fun closeMemberFavorites(stationId: StationId) {
@@ -344,6 +383,9 @@ internal class NetworkStationExtrasRepository(
 
     private fun MemberProfileState.isLoading(name: String) =
         status == MemberProfileStatus.Loading && requestedName == name
+
+    private fun MemberFavoritesState.canLoadMore() =
+        status == MemberFavoritesStatus.Ready && nextPage != null && !loadingMore
 
     private fun MemberFavoritesState.isLoading(name: String) =
         status == MemberFavoritesStatus.Loading && memberName == name

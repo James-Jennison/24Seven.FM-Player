@@ -6,7 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-internal enum class AddFavoriteOutcome { Added, AlreadyFavorite, TrackChanged, SignInRequired }
+internal enum class AddFavoriteOutcome { Added, AlreadyFavorite, TrackChanged, SignInRequired, NotConfirmed }
 
 internal sealed interface AlbumRatingSubmission {
     data class Rated(val page: AlbumRatingPage) : AlbumRatingSubmission
@@ -48,7 +48,19 @@ internal class StationTrackActionsRemoteDataSource(
             pages.expireSession(stationId)
             return@withContext AddFavoriteOutcome.SignInRequired
         }
-        AddFavoriteOutcome.Added
+        // The station's answer to the add says nothing reliable, so its own heart for the track is read back.
+        val after = try {
+            studioParser.parse(pages.get(stationId, STUDIO_PATH, PAGE_LIMIT).body, origin)
+        } catch (_: IOException) {
+            return@withContext AddFavoriteOutcome.NotConfirmed
+        }
+        if (after.asksToSignIn) {
+            pages.expireSession(stationId)
+            return@withContext AddFavoriteOutcome.SignInRequired
+        }
+        val sameTrack = after.trackTitle?.trackMatchKey() == trackTitle.trackMatchKey() &&
+            (after.songId == null || after.songId == songId)
+        if (sameTrack && after.isFavorite) AddFavoriteOutcome.Added else AddFavoriteOutcome.NotConfirmed
     }
 
     override suspend fun loadAlbumRating(stationId: StationId, albumId: String): AlbumRatingPage =

@@ -313,6 +313,7 @@ class MainActivity : AppCompatActivity() {
                             onCloseProfile = viewModel::closeMemberProfile,
                             onOpenMemberFavorites = viewModel::openMemberFavorites,
                             onCloseMemberFavorites = viewModel::closeMemberFavorites,
+                            onLoadMoreMemberFavorites = viewModel::loadMoreMemberFavorites,
                             onOpenHistory = viewModel::openPlayedHistory,
                             onLoadHistory = viewModel::loadPlayedHistory,
                             onCloseHistory = viewModel::closePlayedHistory,

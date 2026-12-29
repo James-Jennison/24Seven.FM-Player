@@ -3,6 +3,7 @@ package com.codeframe78.twentyfourseven.player.data
 import com.codeframe78.twentyfourseven.player.domain.FavoriteChange
 import com.codeframe78.twentyfourseven.player.domain.FavoriteChangeState
 import com.codeframe78.twentyfourseven.player.domain.FavoriteChangeStatus
+import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksRepository
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
@@ -27,7 +28,10 @@ internal class NetworkFavoriteTracksRepository(
         state(stationId).asStateFlow()
 
     override suspend fun refresh(stationId: StationId) {
-        lock(stationId).withLock { readFirstPage(stationId) }
+        lock(stationId).withLock {
+            // A notice about an earlier change no longer applies once the list has been read again.
+            if (readFirstPage(stationId)) update(stationId) { it.copy(change = FavoriteChangeState()) }
+        }
     }
 
     override suspend fun setRequestableOnly(stationId: StationId, requestableOnly: Boolean): Unit =
@@ -36,41 +40,51 @@ internal class NetworkFavoriteTracksRepository(
             if (before == requestableOnly) return@withLock
             update(stationId) { it.copy(requestableOnly = requestableOnly) }
             // The tracks shown were read with the earlier choice, so a failed read puts the choice back with them.
-            if (!readFirstPage(stationId)) update(stationId) { it.copy(requestableOnly = before) }
+            val read = try {
+                readFirstPage(stationId)
+            } catch (cancellation: CancellationException) {
+                update(stationId) { it.copy(requestableOnly = before) }
+                throw cancellation
+            }
+            if (!read) update(stationId) { it.copy(requestableOnly = before) }
         }
 
     /** Reads page one of the full list; false when it could not be read. */
     private suspend fun readFirstPage(stationId: StationId): Boolean {
+        val before = state(stationId).value
         update(stationId) { it.copy(status = FavoriteTracksLoadStatus.Loading, errorMessage = null) }
-        val requestableOnly = state(stationId).value.requestableOnly
-        return runCatching { remote.load(stationId, 1, requestableOnly) }
-            .onSuccess { page ->
-                update(stationId) {
-                    it.copy(
-                        status = FavoriteTracksLoadStatus.Ready,
-                        tracks = page.tracks,
-                        errorMessage = null,
-                        loadedPages = 1,
-                        hasMore = page.nextPage != null && page.tracks.isNotEmpty(),
-                        loadingMore = false,
-                        moreFailed = false,
-                        totalTracks = page.totalTracks,
-                    )
-                }
+        val page = try {
+            remote.load(stationId, 1, before.requestableOnly)
+        } catch (cancellation: CancellationException) {
+            // A load that was called off is not a failed load: the list stays as it was, and a first load is tried again.
+            update(stationId) { it.copy(status = before.status, errorMessage = before.errorMessage) }
+            throw cancellation
+        } catch (failure: Exception) {
+            update(stationId) {
+                it.copy(
+                    status = FavoriteTracksLoadStatus.Error,
+                    errorMessage = if (failure is FavoritesAuthenticationRequiredException) {
+                        "Sign in to this station to load your favorite tracks."
+                    } else {
+                        "Your favorite tracks could not be loaded right now."
+                    },
+                )
             }
-            .onFailure { failure ->
-                update(stationId) {
-                    it.copy(
-                        status = FavoriteTracksLoadStatus.Error,
-                        errorMessage = if (failure is FavoritesAuthenticationRequiredException) {
-                            "Sign in to this station to load your favorite tracks."
-                        } else {
-                            "Your favorite tracks could not be loaded right now."
-                        },
-                    )
-                }
-            }
-            .isSuccess
+            return false
+        }
+        update(stationId) {
+            it.copy(
+                status = FavoriteTracksLoadStatus.Ready,
+                tracks = page.tracks,
+                errorMessage = null,
+                loadedPages = 1,
+                hasMore = page.nextPage != null && page.tracks.isNotEmpty(),
+                loadingMore = false,
+                moreFailed = false,
+                totalTracks = page.totalTracks,
+            )
+        }
+        return true
     }
 
     override suspend fun loadMore(stationId: StationId): Unit = lock(stationId).withLock {
@@ -102,7 +116,7 @@ internal class NetworkFavoriteTracksRepository(
         }
         update(stationId) {
             it.copy(
-                tracks = mergePage(it.tracks, page.tracks),
+                tracks = mergeFavoritePage(it.tracks, page.tracks),
                 loadedPages = next,
                 hasMore = page.nextPage != null && page.tracks.isNotEmpty(),
                 loadingMore = false,
@@ -112,14 +126,18 @@ internal class NetworkFavoriteTracksRepository(
     }
 
     override suspend fun refreshRanked(stationId: StationId): Unit = lock(stationId).withLock {
-        update(stationId) { it.copy(ranked = it.ranked.copy(status = RankedFavoritesStatus.Loading)) }
-        reloadRanked(stationId, pages = 1)
+        update(stationId) {
+            it.copy(ranked = it.ranked.copy(status = RankedFavoritesStatus.Loading, loadingMore = false, refreshFailed = false))
+        }
+        if (reloadRanked(stationId, pages = 1)) update(stationId) { it.copy(change = FavoriteChangeState()) }
     }
 
     override suspend fun loadMoreRanked(stationId: StationId): Unit = lock(stationId).withLock {
         val ranked = state(stationId).value.ranked
         if (ranked.status != RankedFavoritesStatus.Ready || !ranked.hasMore || ranked.loadedPages >= MAX_RANKED_PAGES) return@withLock
-        update(stationId) { it.copy(ranked = ranked.copy(status = RankedFavoritesStatus.Loading)) }
+        update(stationId) {
+            it.copy(ranked = ranked.copy(status = RankedFavoritesStatus.Loading, loadingMore = true))
+        }
         val next = ranked.loadedPages + 1
         val page = try {
             remote.loadRanked(stationId, next)
@@ -135,7 +153,7 @@ internal class NetworkFavoriteTracksRepository(
             it.copy(
                 ranked = RankedFavoritesState(
                     RankedFavoritesStatus.Ready,
-                    ranked.tracks + withKnownSongIds(page.tracks, it.tracks),
+                    mergeFavoritePage(ranked.tracks, page.tracks),
                     loadedPages = next,
                     hasMore = page.nextPage != null && page.tracks.isNotEmpty(),
                 ),
@@ -146,16 +164,22 @@ internal class NetworkFavoriteTracksRepository(
     override suspend fun changeFavorite(stationId: StationId, songId: String, change: FavoriteChange): Unit =
         lock(stationId).withLock { applyChange(stationId, songId, change) }
 
-    override suspend fun changeRankedFavorite(stationId: StationId, position: Int, change: FavoriteChange): Unit =
+    override suspend fun changeRankedFavorite(stationId: StationId, track: FavoriteTrack, change: FavoriteChange): Unit =
         lock(stationId).withLock {
-            val track = state(stationId).value.ranked.tracks.firstOrNull { it.position == position } ?: return@withLock
-            track.songId?.let { return@withLock applyChange(stationId, it, change) }
-            val albumId = track.albumId ?: return@withLock
+            val row = state(stationId).value.ranked.tracks.firstOrNull { it.position == track.position }
+            // The list may have been read again since the listener chose the row. Another track now in that place,
+            // same-titled or not, is left alone.
+            if (row == null || !row.isSameRow(track)) {
+                update(stationId) { it.copy(change = FavoriteChangeState(FavoriteChangeStatus.Failed, change, null)) }
+                return@withLock
+            }
+            row.songId?.let { return@withLock applyChange(stationId, it, change) }
+            val albumId = row.albumId ?: return@withLock
             update(stationId) { it.copy(change = FavoriteChangeState(FavoriteChangeStatus.Working, change, null)) }
             val status = try {
                 // Read from the album page each time, so a number is never older than the change it is used for.
-                val songId = remote.findSongId(stationId, albumId, track.title)
-                if (songId != null) return@withLock applyChange(stationId, songId, change, row = track)
+                val songId = remote.findSongId(stationId, albumId, row.title)
+                if (songId != null) return@withLock applyChange(stationId, songId, change, row = row)
                 FavoriteChangeStatus.Failed
             } catch (cancellation: CancellationException) {
                 update(stationId) { it.copy(change = FavoriteChangeState()) }
@@ -177,7 +201,7 @@ internal class NetworkFavoriteTracksRepository(
         stationId: StationId,
         songId: String,
         change: FavoriteChange,
-        row: com.codeframe78.twentyfourseven.player.domain.FavoriteTrack? = null,
+        row: FavoriteTrack? = null,
     ) {
         run {
             val current = state(stationId).value
@@ -209,10 +233,21 @@ internal class NetworkFavoriteTracksRepository(
                 // The station's answer alone does not show a removal happened. Each list that named the track before
                 // and was read back says whether it still does; a list that never named it says nothing.
                 val after = state(stationId).value
-                val stillNamed = listOfNotNull(
-                    after.ranked.tracks.takeIf { rankedRead && current.ranked.tracks.any(removed::isSameTrack) },
-                    after.tracks.takeIf { listRead && current.tracks.any(removed::isSameTrack) },
-                ).map { it.any(removed::isSameTrack) }
+                val reads = listOfNotNull(
+                    (current.ranked.tracks to after.ranked.tracks).takeIf { rankedRead },
+                    (current.tracks to after.tracks).takeIf { listRead },
+                )
+                // The song number is the only thing that tells same-titled tracks apart, so it decides when a list
+                // named it. Otherwise the rows of that album and title are counted: one fewer means one was removed.
+                val byNumber = reads.filter { (before, _) -> before.any { it.songId == songId } }
+                val stillNamed = if (byNumber.isNotEmpty()) {
+                    byNumber.map { (_, now) -> now.any { it.songId == songId } }
+                } else {
+                    reads.mapNotNull { (before, now) ->
+                        val named = before.count(removed::isSameTrack)
+                        if (named == 0) null else now.count(removed::isSameTrack) >= named
+                    }
+                }
                 val verdict = when {
                     stillNamed.isEmpty() -> FavoriteChangeStatus.Unconfirmed
                     stillNamed.none { it } -> FavoriteChangeStatus.Done
@@ -237,7 +272,7 @@ internal class NetworkFavoriteTracksRepository(
         try {
             for (page in 1..pages.coerceIn(1, MAX_LIST_PAGES)) {
                 val result = remote.load(stationId, page, requestableOnly)
-                tracks = mergePage(tracks, result.tracks)
+                tracks = mergeFavoritePage(tracks, result.tracks)
                 loaded = page
                 total = result.totalTracks ?: total
                 hasMore = result.nextPage != null && result.tracks.isNotEmpty()
@@ -265,57 +300,32 @@ internal class NetworkFavoriteTracksRepository(
     }
 
     /**
-     * The redesigned ranked feed names a track's song number only when the track can be requested. The full list names
-     * it on every row, so a ranked track takes it from the same album and title there when the full list has it.
-     */
-    private fun withKnownSongIds(
-        ranked: List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack>,
-        full: List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack>,
-    ): List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack> {
-        if (ranked.all { it.songId != null }) return ranked
-        val known = full.filter { it.songId != null && it.albumId != null }
-            .groupBy { it.albumId to it.title }
-            .filterValues { it.size == 1 }
-            .mapValues { it.value.single().songId }
-        return ranked.map { track ->
-            if (track.songId != null) track else track.copy(songId = known[track.albumId to track.title])
-        }
-    }
-
-    /** Adds a page to the tracks already read, skipping any track a shifted page repeats. */
-    private fun mergePage(
-        shown: List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack>,
-        page: List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack>,
-    ): List<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack> {
-        val seen = shown.mapNotNullTo(HashSet()) { it.songId }
-        return shown + page.filter { track -> track.songId == null || seen.add(track.songId) }
-    }
-
-    /**
      * Reads the first [pages] ranked pages again, in order, so the list shown is the station's current order. False
      * when they could not be read.
      */
     private suspend fun reloadRanked(stationId: StationId, pages: Int, afterChange: Boolean = false): Boolean {
-        val tracks = mutableListOf<com.codeframe78.twentyfourseven.player.domain.FavoriteTrack>()
+        var tracks = emptyList<FavoriteTrack>()
         var hasMore = false
         var loaded = 0
         try {
             for (page in 1..pages.coerceIn(1, MAX_RANKED_PAGES)) {
                 val result = remote.loadRanked(stationId, page)
-                tracks += result.tracks
+                tracks = mergeFavoritePage(tracks, result.tracks)
                 loaded = page
                 hasMore = result.nextPage != null && result.tracks.isNotEmpty()
                 if (!hasMore) break
             }
         } catch (cancellation: CancellationException) {
-            update(stationId) { it.copy(ranked = it.ranked.copy(status = RankedFavoritesStatus.Idle)) }
+            update(stationId) { it.copy(ranked = it.ranked.copy(status = RankedFavoritesStatus.Idle, loadingMore = false)) }
             throw cancellation
         } catch (failure: Exception) {
             update(stationId) {
                 it.copy(
-                    // After a change the rows already shown stay usable; only a first read with nothing to show is an error.
+                    // The rows already shown stay usable; only a read with nothing to show is an error.
                     ranked = it.ranked.copy(
-                        status = if (afterChange && it.ranked.tracks.isNotEmpty()) RankedFavoritesStatus.Ready else RankedFavoritesStatus.Error,
+                        status = if (it.ranked.tracks.isNotEmpty()) RankedFavoritesStatus.Ready else RankedFavoritesStatus.Error,
+                        loadingMore = false,
+                        refreshFailed = !afterChange && it.ranked.tracks.isNotEmpty(),
                     ),
                     errorMessage = if (failure is FavoritesAuthenticationRequiredException) {
                         "Sign in to this station to load your favorite tracks."
@@ -330,7 +340,7 @@ internal class NetworkFavoriteTracksRepository(
             it.copy(
                 ranked = RankedFavoritesState(
                     RankedFavoritesStatus.Ready,
-                    withKnownSongIds(tracks, it.tracks),
+                    tracks,
                     loaded,
                     hasMore,
                     // Reading the same pages again after a change leaves a next page that failed still missing.
@@ -339,6 +349,10 @@ internal class NetworkFavoriteTracksRepository(
             )
         }
         return true
+    }
+
+    override suspend fun invalidate(stationId: StationId) = lock(stationId).withLock {
+        state(stationId).value = FavoriteTracksState(stationId, requestableOnly = state(stationId).value.requestableOnly)
     }
 
     override suspend fun clear(stationId: StationId) = lock(stationId).withLock {
@@ -353,9 +367,12 @@ internal class NetworkFavoriteTracksRepository(
 
     /** What identifies a removed track in a list read back: its song number, or its album and title on a row without one. */
     private data class RemovedTrack(val songId: String, val albumId: String?, val title: String) {
-        fun isSameTrack(track: com.codeframe78.twentyfourseven.player.domain.FavoriteTrack): Boolean =
+        fun isSameTrack(track: FavoriteTrack): Boolean =
             track.songId == songId || (track.songId == null && albumId != null && track.albumId == albumId && track.title == title)
     }
+
+    private fun FavoriteTrack.isSameRow(other: FavoriteTrack): Boolean =
+        title == other.title && album == other.album && artist == other.artist && albumId == other.albumId
 
     private companion object {
         const val MAX_RANKED_PAGES = 40
@@ -365,6 +382,12 @@ internal class NetworkFavoriteTracksRepository(
     private fun update(stationId: StationId, transform: (FavoriteTracksState) -> FavoriteTracksState) {
         state(stationId).value = transform(state(stationId).value)
     }
+}
+
+/** Adds a page to the tracks already read, skipping any track a shifted page repeats. */
+internal fun mergeFavoritePage(shown: List<FavoriteTrack>, page: List<FavoriteTrack>): List<FavoriteTrack> {
+    val seen = shown.mapNotNullTo(HashSet()) { it.songId }
+    return shown + page.filter { track -> track.songId == null || seen.add(track.songId) }
 }
 
 class UnavailableFavoriteTracksRepository : FavoriteTracksRepository {
@@ -377,6 +400,7 @@ class UnavailableFavoriteTracksRepository : FavoriteTracksRepository {
     override suspend fun refreshRanked(stationId: StationId) = Unit
     override suspend fun loadMoreRanked(stationId: StationId) = Unit
     override suspend fun changeFavorite(stationId: StationId, songId: String, change: FavoriteChange) = Unit
-    override suspend fun changeRankedFavorite(stationId: StationId, position: Int, change: FavoriteChange) = Unit
+    override suspend fun changeRankedFavorite(stationId: StationId, track: FavoriteTrack, change: FavoriteChange) = Unit
+    override suspend fun invalidate(stationId: StationId) = Unit
     override suspend fun clear(stationId: StationId) = Unit
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -131,6 +132,7 @@ internal data class StationExtrasActions(
     val onLoadMoreFavorites: () -> Unit = {},
     /** Shows only the favorites that can be requested now, or all of them again. */
     val onSetFavoritesRequestableOnly: (Boolean) -> Unit = {},
+    val onLoadMoreMemberFavorites: () -> Unit = {},
 )
 
 /** Lets any screen open the history archive or news without threading callbacks through every layout. */
@@ -468,11 +470,13 @@ internal fun MemberFavoritesDialog(
                                 label = { Text("Filter favorites") },
                                 supportingText = {
                                     Text(
-                                        if (filter.isBlank()) {
-                                            "${visibleTracks.size} tracks"
-                                        } else {
-                                            "${visibleTracks.size} of ${favorites.tracks.size} tracks"
-                                        },
+                                        favoriteCountLabel(
+                                            shown = visibleTracks.size,
+                                            loaded = favorites.tracks.size,
+                                            total = favorites.totalTracks,
+                                            filtered = filter.isNotBlank(),
+                                            hasMore = favorites.nextPage != null,
+                                        ),
                                     )
                                 },
                                 singleLine = true,
@@ -482,15 +486,20 @@ internal fun MemberFavoritesDialog(
                         if (visibleTracks.isEmpty()) {
                             item {
                                 Text(
-                                    if (filter.isBlank()) "This list has no tracks." else "No favorites match this filter.",
+                                    when {
+                                        filter.isBlank() -> "This list has no tracks."
+                                        favorites.nextPage != null -> "No favorites loaded so far match this filter."
+                                        else -> "No favorites match this filter."
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        items(
+                        itemsIndexed(
                             items = visibleTracks,
-                            key = { track -> "${track.position}-${track.requestTrack?.songId ?: track.title}" },
-                        ) { track ->
+                            // The place in the list keeps keys apart even when a shifted page repeats a row.
+                            key = { index, track -> "$index-${track.songId ?: track.title}" },
+                        ) { _, track ->
                             FavoriteTrackCard(
                                 track = track,
                                 canRequest = station.capabilities.supportsRequests &&
@@ -498,6 +507,21 @@ internal fun MemberFavoritesDialog(
                                 onPrepareRequest = onPrepareRequest,
                                 coverUrl = favoriteCoverUrl(station, track.albumId),
                             )
+                        }
+                        if (favorites.nextPage != null) {
+                            item {
+                                if (favorites.moreFailed) MoreFailedNotice()
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (favorites.loadingMore) {
+                                        CircularProgressIndicator(Modifier.size(28.dp))
+                                    } else {
+                                        TextButton(
+                                            onClick = actions.onLoadMoreMemberFavorites,
+                                            modifier = Modifier.testTag("member_favorites_more"),
+                                        ) { Text("Show the next 50") }
+                                    }
+                                }
+                            }
                         }
                     }
                     else -> Column(

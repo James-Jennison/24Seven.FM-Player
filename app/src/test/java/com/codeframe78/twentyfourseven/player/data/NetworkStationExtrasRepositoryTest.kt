@@ -90,6 +90,31 @@ class NetworkStationExtrasRepositoryTest {
     }
 
     @Test
+    fun `the next page of a member's list is added without repeats and a failed one keeps the rows`() = runTest {
+        val remote = FakeRemote(memberPages = 2)
+        val repository = NetworkStationExtrasRepository(remote)
+        repository.openMemberFavorites(station, "Listener", "4821")
+
+        remote.moreFailure = IOException("offline")
+        repository.loadMoreMemberFavorites(station)
+        with(repository.observeExtras(station).first().memberFavorites) {
+            assertEquals(true, moreFailed)
+            assertEquals(1, tracks.size)
+            assertEquals(2, nextPage)
+        }
+
+        remote.moreFailure = null
+        repository.loadMoreMemberFavorites(station)
+        with(repository.observeExtras(station).first().memberFavorites) {
+            assertEquals(listOf("Opening", "Finale"), tracks.map { it.title })
+            assertEquals(null, nextPage)
+            assertEquals(2, totalTracks)
+            assertEquals(false, loadingMore)
+            assertEquals(false, moreFailed)
+        }
+    }
+
+    @Test
     fun `history loads the two-hour block that contains the requested hour`() = runTest {
         val remote = FakeRemote()
         val repository = NetworkStationExtrasRepository(remote)
@@ -260,6 +285,7 @@ class NetworkStationExtrasRepositoryTest {
     private class FakeRemote(
         private val failure: Exception? = null,
         private val keepsEdits: Boolean = true,
+        private val memberPages: Int? = null,
     ) : ExtrasRemoteDataSource {
         val historyRequests = mutableListOf<Pair<LocalDate, Int>>()
         val memberRequests = mutableListOf<Triple<String, MemberListSort, Int>>()
@@ -318,9 +344,15 @@ class NetworkStationExtrasRepositoryTest {
             }
         }
 
-        override suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack> {
+        var moreFailure: Exception? = null
+
+        override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int): FavoriteTracksPage {
             failure?.let { throw it }
-            return listOf(FavoriteTrack(1, "Opening", "Album Two", "Composer Two"))
+            val opening = FavoriteTrack(1, "Opening", "Album Two", "Composer Two", songId = "11")
+            if (page == 1) return FavoriteTracksPage(listOf(opening), nextPage = memberPages, totalTracks = null)
+            moreFailure?.let { throw it }
+            val finale = FavoriteTrack(2, "Finale", "Album Two", "Composer Two", songId = "12")
+            return FavoriteTracksPage(listOf(opening, finale), nextPage = null, totalTracks = 2)
         }
 
         override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry> {

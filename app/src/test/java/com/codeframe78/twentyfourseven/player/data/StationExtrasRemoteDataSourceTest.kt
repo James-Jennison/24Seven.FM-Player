@@ -66,7 +66,7 @@ class StationExtrasRemoteDataSourceTest {
             if (path.startsWith("/modules.php")) favoritesPage(member = "4821") else FAVORITES_LIST
         }
 
-        val tracks = StationExtrasRemoteDataSource(pages).memberFavorites(station, "4821")
+        val tracks = StationExtrasRemoteDataSource(pages).memberFavorites(station, "4821").tracks
 
         assertEquals("Opening", tracks.single().title)
         assertEquals(
@@ -120,6 +120,26 @@ class StationExtrasRemoteDataSourceTest {
                 .exceptionOrNull() is IllegalArgumentException,
         )
         assertTrue(pages.requests.isEmpty())
+    }
+
+    @Test
+    fun `a member's list is read a page at a time and keeps the count and the next page`() = runTest {
+        val pages = FakeStationPages { _, path, _ ->
+            if (path.startsWith("/modules.php")) {
+                favoritesPage(member = "4821")
+            } else {
+                """<div class="favorite-result-count">1–50 of 1500 tracks</div>$FAVORITES_LIST""" +
+                    """<a rel="next" href="/modules/Favorites/thelist.php?user2view=4821&amp;page=2">Next</a>"""
+            }
+        }
+        val remote = StationExtrasRemoteDataSource(pages)
+
+        val first = remote.memberFavorites(station, "4821")
+        assertEquals(2, first.nextPage)
+        assertEquals(1500, first.totalTracks)
+
+        remote.memberFavorites(station, "4821", 2)
+        assertEquals("GET /modules/Favorites/thelist.php?user2view=4821&page=2", pages.requests.last())
     }
 
     private fun favoritesPage(member: String) =

@@ -6,7 +6,10 @@ import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.RankedFavoritesStatus
 import com.codeframe78.twentyfourseven.player.domain.StationId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -132,7 +135,11 @@ class NetworkFavoriteTracksRepositoryTest {
 
         val listRequests = mutableListOf<Pair<Int, Boolean>>()
 
+        var gate: CompletableDeferred<Unit>? = null
+        var rankedByPage: Map<Int, List<FavoriteTrack>>? = null
+
         override suspend fun load(stationId: StationId, page: Int, requestableOnly: Boolean): FavoriteTracksPage {
+            gate?.await()
             failure?.let { throw it }
             loads++
             listRequests += page to requestableOnly
@@ -142,7 +149,7 @@ class NetworkFavoriteTracksRepositoryTest {
 
         override suspend fun loadRanked(stationId: StationId, page: Int): RankedFavoritesPage {
             failure?.let { throw it }
-            return RankedFavoritesPage(ranked, nextPage = if (page < rankedPages) page + 1 else null)
+            return RankedFavoritesPage(rankedByPage?.get(page) ?: ranked, nextPage = if (page < rankedPages) page + 1 else null)
         }
 
         var albumSongIds = mapOf<Pair<String, String>, String>()
@@ -220,7 +227,7 @@ class NetworkFavoriteTracksRepositoryTest {
         val repository = NetworkFavoriteTracksRepository(remote)
         repository.refreshRanked(stationId)
 
-        repository.changeRankedFavorite(stationId, 2, FavoriteChange.MoveUp)
+        repository.changeRankedFavorite(stationId, repository.row(2), FavoriteChange.MoveUp)
         assertEquals(listOf("22" to FavoriteChange.MoveUp), remote.changes)
         with(repository.observeFavorites(stationId).first()) {
             assertEquals(FavoriteChangeStatus.Done, change.status)
@@ -228,12 +235,12 @@ class NetworkFavoriteTracksRepositoryTest {
             assertEquals(null, ranked.tracks[1].songId)
         }
         remote.albumSongIds = mapOf(("B000000002" to "Unavailable") to "23")
-        repository.changeRankedFavorite(stationId, 2, FavoriteChange.MoveDown)
+        repository.changeRankedFavorite(stationId, repository.row(2), FavoriteChange.MoveDown)
         assertEquals(List(2) { "B000000002" to "Unavailable" }, remote.lookups)
         assertEquals("23" to FavoriteChange.MoveDown, remote.changes.last())
 
         // An album page that does not name the track sends nothing and reports the failure.
-        repository.changeRankedFavorite(stationId, 3, FavoriteChange.Remove)
+        repository.changeRankedFavorite(stationId, repository.row(3), FavoriteChange.Remove)
         assertEquals(2, remote.changes.size)
         assertEquals(FavoriteChangeStatus.Failed, repository.observeFavorites(stationId).first().change.status)
     }
@@ -274,12 +281,13 @@ class NetworkFavoriteTracksRepositoryTest {
         repository.refreshRanked(stationId)
 
         // The ranked feed names no number for the row, so a station that ignored the removal still shows it by name.
-        repository.changeRankedFavorite(stationId, 2, FavoriteChange.Remove)
+        val unavailable = repository.row(2)
+        repository.changeRankedFavorite(stationId, unavailable, FavoriteChange.Remove)
         assertEquals(listOf("22" to FavoriteChange.Remove), remote.changes)
         assertEquals(FavoriteChangeStatus.Failed, repository.observeFavorites(stationId).first().change.status)
 
         remote.ranked = ranked.take(1)
-        repository.changeRankedFavorite(stationId, 2, FavoriteChange.Remove)
+        repository.changeRankedFavorite(stationId, unavailable, FavoriteChange.Remove)
         with(repository.observeFavorites(stationId).first()) {
             assertEquals(FavoriteChangeStatus.Done, change.status)
             assertEquals(listOf("Opening"), this.ranked.tracks.map { it.title })
@@ -423,14 +431,144 @@ class NetworkFavoriteTracksRepositoryTest {
     }
 
     @Test
-    fun `a ranked track without a song number takes it from the same album and title in the full list`() = runTest {
+    fun `a ranked track never borrows the song number of a same-titled track in the full list`() = runTest {
+        // Only one of two "Finale" tracks of the album is in the pages of the full list read so far.
         val full = listOf(FavoriteTrack(1, "Finale", "Album", "Composer", albumId = "B000000002", songId = "12"))
         val ranked = listOf(FavoriteTrack(1, "Finale", "Album", "Composer", albumId = "B000000002"))
-        val repository = NetworkFavoriteTracksRepository(FakeFavoriteTracksRemote(full, ranked = ranked))
+        val remote = FakeFavoriteTracksRemote(full, ranked = ranked)
+        val repository = NetworkFavoriteTracksRepository(remote)
 
         repository.refresh(stationId)
         repository.refreshRanked(stationId)
+        assertEquals(null, repository.row(1).songId)
 
-        assertEquals("12", repository.observeFavorites(stationId).first().ranked.tracks.single().songId)
+        // The album page names two, so no number is taken and nothing is sent.
+        repository.changeRankedFavorite(stationId, repository.row(1), FavoriteChange.Remove)
+        assertEquals(listOf("B000000002" to "Finale"), remote.lookups)
+        assertTrue(remote.changes.isEmpty())
     }
+
+    @Test
+    fun `a ranked row that now holds another track is left alone`() = runTest {
+        val remote = FakeFavoriteTracksRemote(
+            ranked = listOf(FavoriteTrack(1, "Finale", "Album", "Composer", albumId = "B000000002")),
+        ).apply { albumSongIds = mapOf(("B000000009" to "Finale") to "99") }
+        val repository = NetworkFavoriteTracksRepository(remote)
+        repository.refreshRanked(stationId)
+        val chosen = repository.row(1)
+
+        remote.ranked = listOf(FavoriteTrack(1, "Finale", "Other Album", "Other", albumId = "B000000009"))
+        repository.refreshRanked(stationId)
+        repository.changeRankedFavorite(stationId, chosen, FavoriteChange.Remove)
+
+        assertTrue(remote.changes.isEmpty())
+        assertEquals(FavoriteChangeStatus.Failed, repository.observeFavorites(stationId).first().change.status)
+    }
+
+    @Test
+    fun `removing one of two same-titled tracks is confirmed by its number, not by the title still listed`() = runTest {
+        val twin = FavoriteTrack(2, "Finale", "Album", "Composer", albumId = "B000000002")
+        val full = listOf(
+            FavoriteTrack(1, "Finale", "Album", "Composer", albumId = "B000000002", songId = "12"),
+            twin.copy(songId = "13"),
+        )
+        val remote = FakeFavoriteTracksRemote(full, ranked = listOf(twin))
+        val repository = NetworkFavoriteTracksRepository(remote)
+        repository.refresh(stationId)
+        repository.refreshRanked(stationId)
+
+        remote.tracks = full.drop(1)
+        repository.changeFavorite(stationId, "12", FavoriteChange.Remove)
+
+        assertEquals(FavoriteChangeStatus.Done, repository.observeFavorites(stationId).first().change.status)
+    }
+
+    @Test
+    fun `a ranked page that repeats a row because the ranking shifted adds it once`() = runTest {
+        val remote = FakeFavoriteTracksRemote(rankedPages = 2)
+        remote.rankedByPage = mapOf(
+            1 to listOf(FavoriteTrack(1, "Opening", "Album", "Composer", songId = "50")),
+            2 to listOf(
+                FavoriteTrack(51, "Opening", "Album", "Composer", songId = "50"),
+                FavoriteTrack(52, "Finale", "Album", "Composer", songId = "51"),
+            ),
+        )
+        val repository = NetworkFavoriteTracksRepository(remote)
+        repository.refreshRanked(stationId)
+
+        repository.loadMoreRanked(stationId)
+        assertEquals(listOf("50", "51"), repository.observeFavorites(stationId).first().ranked.tracks.map { it.songId })
+
+        // A change reads both pages again, which must not repeat the row either.
+        repository.changeFavorite(stationId, "51", FavoriteChange.MoveUp)
+        assertEquals(listOf("50", "51"), repository.observeFavorites(stationId).first().ranked.tracks.map { it.songId })
+    }
+
+    @Test
+    fun `refreshing clears the notice of an earlier failed change`() = runTest {
+        val tracks = listOf(FavoriteTrack(1, "Opening", "Album", "Composer", songId = "11"))
+        val remote = FakeFavoriteTracksRemote(tracks, ranked = tracks, changeFailure = java.io.IOException("offline"))
+        val repository = NetworkFavoriteTracksRepository(remote)
+        repository.refresh(stationId)
+
+        for (refresh in listOf<suspend () -> Unit>({ repository.refresh(stationId) }, { repository.refreshRanked(stationId) })) {
+            repository.changeFavorite(stationId, "11", FavoriteChange.MoveUp)
+            assertEquals(FavoriteChangeStatus.Failed, repository.observeFavorites(stationId).first().change.status)
+            refresh()
+            assertEquals(FavoriteChangeStatus.Idle, repository.observeFavorites(stationId).first().change.status)
+        }
+    }
+
+    @Test
+    fun `a ranking that cannot be refreshed keeps its rows and says so`() = runTest {
+        val tracks = listOf(FavoriteTrack(1, "Opening", "Album", "Composer", songId = "11"))
+        val remote = FakeFavoriteTracksRemote(ranked = tracks, rankedPages = 2)
+        val repository = NetworkFavoriteTracksRepository(remote)
+        repository.refreshRanked(stationId)
+
+        remote.failure = java.io.IOException("offline")
+        repository.refreshRanked(stationId)
+
+        with(repository.observeFavorites(stationId).first().ranked) {
+            assertEquals(RankedFavoritesStatus.Ready, status)
+            assertEquals(true, refreshFailed)
+            assertEquals(1, this.tracks.size)
+        }
+    }
+
+    @Test
+    fun `a load that is called off is not recorded as a load error`() = runTest {
+        val remote = FakeFavoriteTracksRemote()
+        val repository = NetworkFavoriteTracksRepository(remote)
+
+        remote.gate = CompletableDeferred()
+        val load = launch { repository.refresh(stationId) }
+        runCurrent()
+        load.cancel()
+        runCurrent()
+
+        with(repository.observeFavorites(stationId).first()) {
+            assertEquals(FavoriteTracksLoadStatus.Idle, status)
+            assertEquals(null, errorMessage)
+        }
+    }
+
+    @Test
+    fun `invalidating forgets the lists read and keeps the requestable choice`() = runTest {
+        val tracks = listOf(FavoriteTrack(1, "Opening", "Album", "Composer", songId = "11"))
+        val repository = NetworkFavoriteTracksRepository(FakeFavoriteTracksRemote(tracks, ranked = tracks))
+        repository.setRequestableOnly(stationId, true)
+        repository.refreshRanked(stationId)
+
+        repository.invalidate(stationId)
+
+        with(repository.observeFavorites(stationId).first()) {
+            assertEquals(FavoriteTracksLoadStatus.Idle, status)
+            assertEquals(RankedFavoritesStatus.Idle, ranked.status)
+            assertEquals(true, requestableOnly)
+        }
+    }
+
+    private suspend fun NetworkFavoriteTracksRepository.row(position: Int): FavoriteTrack =
+        observeFavorites(stationId).first().ranked.tracks.first { it.position == position }
 }

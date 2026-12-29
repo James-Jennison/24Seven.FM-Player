@@ -82,10 +82,19 @@ internal fun FavoriteTracksScreen(
     val favorites = state.favorites
     val signedIn = state.auth?.status == AuthStatus.SignedIn
     var filter by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf("") }
-    var sortOrder by remember(state.selectedStation?.id) { mutableStateOf(FavoriteTrackSortOrder.Position) }
+    var sortOrder by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(FavoriteTrackSortOrder.Position) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var showRanking by rememberSaveable(state.selectedStation?.id?.value) { mutableStateOf(false) }
     val canRank = signedIn && state.selectedStation?.capabilities?.supportsFavoriteManagement == true
+    // Refresh reads whichever list is on screen.
+    val showsRanking = canRank && showRanking && favorites?.status == FavoriteTracksLoadStatus.Ready
+    val actions = LocalStationExtrasActions.current
+    val refresh = if (showsRanking) actions.onRefreshRankedFavorites else onRefresh
+    val refreshing = if (showsRanking) {
+        favorites?.ranked?.let { it.status == RankedFavoritesStatus.Loading && !it.loadingMore } == true
+    } else {
+        favorites?.status == FavoriteTracksLoadStatus.Loading
+    }
     val allTracks = favorites?.tracks.orEmpty()
     val visibleTracks = remember(allTracks, filter, sortOrder) {
         val query = filter.trim()
@@ -99,9 +108,9 @@ internal fun FavoriteTracksScreen(
 
     Box(Modifier.fillMaxSize()) {
         RefreshableBox(
-            onRefresh = { if (signedIn) onRefresh() },
+            onRefresh = { if (signedIn) refresh() },
             modifier = Modifier.fillMaxSize().padding(padding),
-            isLoading = favorites?.status == FavoriteTracksLoadStatus.Loading,
+            isLoading = refreshing,
         ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("favorite_tracks_list"),
@@ -112,7 +121,7 @@ internal fun FavoriteTracksScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Favorites", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                     if (signedIn) {
-                        IconButton(onClick = onRefresh, enabled = favorites?.status != FavoriteTracksLoadStatus.Loading) {
+                        IconButton(onClick = refresh, enabled = !refreshing) {
                             Icon(Icons.Default.Refresh, contentDescription = "Refresh favorite tracks")
                         }
                     }
@@ -325,13 +334,18 @@ internal fun favoriteCountLabel(
     total: Int?,
     filtered: Boolean,
     requestableOnly: Boolean = false,
+    hasMore: Boolean = false,
 ): String {
     val partial = total != null && total > loaded
+    // The station links to more but states no count.
+    val uncounted = !partial && hasMore
     val tracks = if (requestableOnly) "requestable tracks" else "tracks"
     return when {
         filtered && partial -> "$shown matches in $loaded of $total $tracks loaded"
+        filtered && uncounted -> "$shown matches in $loaded $tracks loaded"
         filtered -> "$shown of $loaded $tracks"
         partial -> "$loaded of $total $tracks loaded"
+        uncounted -> "$loaded $tracks loaded"
         else -> "$loaded $tracks"
     }
 }
@@ -418,11 +432,15 @@ internal fun favoriteManagement(
     return FavoriteManagement(
         showsMoves = rankedTracks != null,
         canMoveUp = index > 0,
-        canMoveDown = rankedTracks != null && index >= 0 && index < rankedTracks.lastIndex,
+        canMoveDown = rankedTracks != null && canMoveDown(index, rankedTracks.size, favorites.ranked.hasMore),
         busy = favorites.change.status == FavoriteChangeStatus.Working,
         onChange = { change -> onChange(track, change) },
     )
 }
+
+/** The last row loaded can still move down while the ranking goes on past it. */
+internal fun canMoveDown(index: Int, loaded: Int, hasMore: Boolean): Boolean =
+    index >= 0 && (index < loaded - 1 || hasMore)
 
 /** The member's favorites in their own ranked order, as the station's profile page lists them, 50 at a time. */
 private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareRequest: (FavoriteTrack) -> Unit) {
@@ -430,7 +448,7 @@ private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareReque
     val station = state.selectedStation ?: return
     item {
         val actions = LocalStationExtrasActions.current
-        LaunchedEffect(station.id) {
+        LaunchedEffect(station.id, ranked.status == RankedFavoritesStatus.Idle) {
             if (ranked.status == RankedFavoritesStatus.Idle) actions.onRefreshRankedFavorites()
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -439,6 +457,13 @@ private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareReque
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (ranked.refreshFailed) {
+                Text(
+                    "Your ranking could not be refreshed. These tracks were read earlier.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             when {
                 ranked.status == RankedFavoritesStatus.Error && ranked.tracks.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Your ranking could not be loaded right now.", color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
@@ -460,7 +485,7 @@ private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareReque
             }
         }
     }
-    items(items = ranked.tracks, key = { track -> "ranked-${track.songId ?: track.position}" }) { track ->
+    items(items = ranked.tracks, key = { track -> "ranked-${track.position}-${track.songId}" }) { track ->
         FavoriteTrackCard(
             track = track,
             canRequest = station.capabilities.supportsRequests && state.requests?.status != SongRequestLoadStatus.Submitting,
@@ -489,7 +514,7 @@ private fun LazyListScope.rankedFavoriteItems(state: MainUiState, onPrepareReque
 
 /** Shown above "Show the next 50" when the last attempt to read the next page failed. */
 @Composable
-private fun MoreFailedNotice() {
+internal fun MoreFailedNotice() {
     Text(
         "The next tracks could not be loaded. Try again.",
         color = MaterialTheme.colorScheme.error,

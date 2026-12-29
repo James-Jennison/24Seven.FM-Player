@@ -27,10 +27,15 @@ internal class NetworkTrackActionsRepository(
     override fun observeTrackActions(stationId: StationId): Flow<TrackActionsState> =
         state(stationId.canonicalized()).asStateFlow()
 
-    override suspend fun addCurrentTrackToFavorites(stationId: StationId, trackTitle: String) {
+    override suspend fun addCurrentTrackToFavorites(
+        stationId: StationId,
+        trackTitle: String,
+        artist: String?,
+        albumId: String?,
+    ) {
         val canonical = stationId.canonicalized()
         if (trackTitle.isBlank()) return
-        val working = FavoriteActionState(FavoriteActionStatus.Working, trackTitle)
+        val working = FavoriteActionState(FavoriteActionStatus.Working, trackTitle, artist, albumId)
         // A second tap while the first is still running must not send the request twice.
         val previous = state(canonical).getAndUpdate { current ->
             if (current.favorite.status == FavoriteActionStatus.Working) current else current.copy(favorite = working)
@@ -42,6 +47,7 @@ internal class NetworkTrackActionsRepository(
                 AddFavoriteOutcome.AlreadyFavorite -> FavoriteActionStatus.AlreadyFavorite
                 AddFavoriteOutcome.TrackChanged -> FavoriteActionStatus.TrackChanged
                 AddFavoriteOutcome.SignInRequired -> FavoriteActionStatus.SignInRequired
+                AddFavoriteOutcome.NotConfirmed -> FavoriteActionStatus.Unconfirmed
             }
         } catch (cancellation: CancellationException) {
             state(canonical).update { it.copy(favorite = FavoriteActionState()) }
@@ -49,7 +55,14 @@ internal class NetworkTrackActionsRepository(
         } catch (_: Exception) {
             FavoriteActionStatus.Failed
         }
-        state(canonical).update { it.copy(favorite = FavoriteActionState(status, trackTitle)) }
+        state(canonical).update { it.copy(favorite = FavoriteActionState(status, trackTitle, artist, albumId)) }
+    }
+
+    override suspend fun resetFavorite(stationId: StationId) {
+        state(stationId.canonicalized()).update { current ->
+            // An add on its way keeps its state, so a second tap cannot send it again.
+            if (current.favorite.status == FavoriteActionStatus.Working) current else current.copy(favorite = FavoriteActionState())
+        }
     }
 
     override suspend fun openAlbumRating(stationId: StationId, albumId: String) {
@@ -63,7 +76,14 @@ internal class NetworkTrackActionsRepository(
                     if (failure is CancellationException) throw failure
                     AlbumRatingState(AlbumRatingStatus.Error, albumId = albumId)
                 }
-            state(canonical).update { it.copy(rating = rating) }
+            // A dialog closed, or an account cleared, while loading stays closed.
+            state(canonical).update {
+                if (it.rating.status == AlbumRatingStatus.Loading && it.rating.albumId == albumId) {
+                    it.copy(rating = rating)
+                } else {
+                    it
+                }
+            }
         }
     }
 

@@ -37,6 +37,11 @@ import com.codeframe78.twentyfourseven.player.domain.QueueRepository
 import com.codeframe78.twentyfourseven.player.domain.QueueState
 import com.codeframe78.twentyfourseven.player.domain.QueueTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionState
+import com.codeframe78.twentyfourseven.player.domain.UnavailableTrackActionsRepository
+import com.codeframe78.twentyfourseven.player.domain.TrackActionsState
+import com.codeframe78.twentyfourseven.player.domain.TrackActionsRepository
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksRepository
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
@@ -1066,6 +1071,86 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `favorites load for a station selected from outside the app and after sign-in`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val afm = StationId("afm")
+        val stations = BootstrapStationRepository()
+        val auth = FakeAuthRepository().apply { emit(AuthState(afm, AuthStatus.SignedIn, displayName = "Listener")) }
+        val favorites = FakeFavoriteTracksRepository(FavoriteTracksState(sst))
+        val viewModel = MainViewModel(
+            stations,
+            FakePlaybackController(),
+            FakeNowPlayingRepository(),
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        viewModel.selectDestination(MainDestination.Favorites)
+        advanceUntilIdle()
+        // Signed out: nothing is read, so no sign-in error is left behind.
+        assertEquals(emptyList<StationId>(), favorites.refreshedStations)
+
+        // As a launcher or car selection does, without going through the tab.
+        stations.selectStation(afm)
+        advanceUntilIdle()
+        assertEquals(listOf(afm), favorites.refreshedStations)
+
+        stations.selectStation(sst)
+        auth.emit(AuthState(sst, AuthStatus.SignedIn, displayName = "Listener"))
+        advanceUntilIdle()
+        assertEquals(listOf(afm, sst), favorites.refreshedStations)
+    }
+
+    @Test
+    fun `adding the playing track to favorites marks the lists to be read again`() = runTest(dispatcher) {
+        val sst = StationId("sst")
+        val auth = FakeAuthRepository().apply { emit(AuthState(sst, AuthStatus.SignedIn, displayName = "Listener")) }
+        val favorites = FakeFavoriteTracksRepository(FavoriteTracksState(sst, FavoriteTracksLoadStatus.Ready))
+        val nowPlaying = FakeNowPlayingRepository().apply {
+            state.value = NowPlayingState(sst, "Composer - Opening", track = "Opening")
+        }
+        val trackActions = object : TrackActionsRepository by UnavailableTrackActionsRepository {
+            val state = MutableStateFlow(TrackActionsState(sst))
+
+            override fun observeTrackActions(stationId: StationId) = state
+
+            override suspend fun addCurrentTrackToFavorites(
+                stationId: StationId,
+                trackTitle: String,
+                artist: String?,
+                albumId: String?,
+            ) {
+                state.value = TrackActionsState(sst, FavoriteActionState(FavoriteActionStatus.Added, trackTitle))
+            }
+        }
+        val viewModel = MainViewModel(
+            BootstrapStationRepository(),
+            FakePlaybackController(),
+            nowPlaying,
+            FakeQueueRepository(),
+            auth,
+            UnavailableChatRepository(),
+            UnavailableSongRequestRepository(),
+            favorites,
+            FakeListenerActivityRepository(),
+            enabledSafetyRepository(),
+            trackActions = trackActions,
+        )
+        backgroundScope.launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        viewModel.addCurrentTrackToFavorites()
+        advanceUntilIdle()
+
+        assertEquals(listOf(sst), favorites.invalidatedStations)
+    }
+
+    @Test
     fun `a slow station does not delay restoring the others`() = runTest(dispatcher) {
         val slow = CompletableDeferred<Unit>()
         val auth = FakeAuthRepository()
@@ -1216,8 +1301,12 @@ class MainViewModelTest {
     private class FakeFavoriteTracksRepository(initial: FavoriteTracksState) : FavoriteTracksRepository {
         private val state = MutableStateFlow(initial)
         val clearedStations = mutableListOf<StationId>()
+        val refreshedStations = mutableListOf<StationId>()
+        val invalidatedStations = mutableListOf<StationId>()
         override fun observeFavorites(stationId: StationId): Flow<FavoriteTracksState> = state
-        override suspend fun refresh(stationId: StationId) = Unit
+        override suspend fun refresh(stationId: StationId) {
+            refreshedStations += stationId
+        }
         override suspend fun loadMore(stationId: StationId) = Unit
         override suspend fun setRequestableOnly(stationId: StationId, requestableOnly: Boolean) = Unit
         override suspend fun refreshRanked(stationId: StationId) = Unit
@@ -1229,9 +1318,12 @@ class MainViewModelTest {
         ) = Unit
         override suspend fun changeRankedFavorite(
             stationId: StationId,
-            position: Int,
+            track: FavoriteTrack,
             change: com.codeframe78.twentyfourseven.player.domain.FavoriteChange,
         ) = Unit
+        override suspend fun invalidate(stationId: StationId) {
+            invalidatedStations += stationId
+        }
         override suspend fun clear(stationId: StationId) {
             clearedStations += stationId
             state.value = FavoriteTracksState(stationId)

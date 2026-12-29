@@ -49,6 +49,14 @@ data class MemberFavoritesState(
     val status: MemberFavoritesStatus = MemberFavoritesStatus.Closed,
     val memberName: String = "",
     val tracks: List<FavoriteTrack> = emptyList(),
+    val memberNumber: String = "",
+    /** The page after the last one read, when the station links to one. */
+    val nextPage: Int? = null,
+    /** The size of the whole list as the station states it, when it states one. */
+    val totalTracks: Int? = null,
+    val loadingMore: Boolean = false,
+    /** True when the last attempt to read the next page failed; the pages already read stay. */
+    val moreFailed: Boolean = false,
 )
 
 /** One track from the station's played-history archive. Times are on the station's own clock. */
@@ -129,6 +137,8 @@ interface StationExtrasRepository {
     suspend fun openProfile(stationId: StationId, username: String)
     suspend fun closeProfile(stationId: StationId)
     suspend fun openMemberFavorites(stationId: StationId, memberName: String, memberNumber: String)
+    /** Reads the next page of the member's list that is open and adds it to the tracks shown. */
+    suspend fun loadMoreMemberFavorites(stationId: StationId)
     suspend fun closeMemberFavorites(stationId: StationId)
     suspend fun loadHistory(stationId: StationId, date: LocalDate, startHour: Int)
     suspend fun closeHistory(stationId: StationId)
@@ -159,6 +169,7 @@ object UnavailableStationExtrasRepository : StationExtrasRepository {
     override suspend fun openProfile(stationId: StationId, username: String) = Unit
     override suspend fun closeProfile(stationId: StationId) = Unit
     override suspend fun openMemberFavorites(stationId: StationId, memberName: String, memberNumber: String) = Unit
+    override suspend fun loadMoreMemberFavorites(stationId: StationId) = Unit
     override suspend fun closeMemberFavorites(stationId: StationId) = Unit
     override suspend fun loadHistory(stationId: StationId, date: LocalDate, startHour: Int) = Unit
     override suspend fun closeHistory(stationId: StationId) = Unit

@@ -3,6 +3,7 @@ package com.codeframe78.twentyfourseven.player.data
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingOption
 import com.codeframe78.twentyfourseven.player.domain.AlbumRatingStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
+import com.codeframe78.twentyfourseven.player.domain.NowPlayingState
 import com.codeframe78.twentyfourseven.player.domain.StationId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -10,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -82,7 +85,40 @@ class NetworkTrackActionsRepositoryTest {
         assertEquals(AlbumRatingStatus.Idle, repository.observeTrackActions(station).first().rating.status)
     }
 
+    @Test
+    fun `closing the rating while it loads keeps it closed`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = NetworkTrackActionsRepository(FakeRemote(load = { gate.await() }))
+
+        launch { repository.openAlbumRating(station, "B0028ERCMU") }
+        runCurrent()
+        repository.closeAlbumRating(station)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(AlbumRatingStatus.Idle, repository.observeTrackActions(station).first().rating.status)
+    }
+
+    @Test
+    fun `a favorite result does not describe a same-titled track from another album`() = runTest {
+        val repository = NetworkTrackActionsRepository(FakeRemote())
+
+        repository.addCurrentTrackToFavorites(station, "Main Title", "Composer", "B000000001")
+        val favorite = repository.observeTrackActions(station).first().favorite
+        val added = NowPlayingState(station, "Composer - Main Title", artist = "Composer", track = "Main Title", albumId = "B000000001")
+
+        assertTrue(favorite.describes(added))
+        // Details that arrive later than the title must not lose the result.
+        assertTrue(favorite.describes(added.copy(albumId = null, artist = null)))
+        assertFalse(favorite.describes(added.copy(albumId = "B000000002")))
+        assertFalse(favorite.describes(added.copy(artist = "Somebody Else")))
+
+        repository.resetFavorite(station)
+        assertEquals(FavoriteActionStatus.Idle, repository.observeTrackActions(station).first().favorite.status)
+    }
+
     private class FakeRemote(
+        private val load: suspend () -> Unit = {},
         private val favorite: suspend () -> AddFavoriteOutcome = { AddFavoriteOutcome.Added },
         private val submit: suspend () -> AlbumRatingSubmission = { AlbumRatingSubmission.Rated(page(AlbumRatingAccess.AlreadyRated)) },
     ) : TrackActionsRemoteDataSource {
@@ -94,7 +130,10 @@ class NetworkTrackActionsRepositoryTest {
             return favorite()
         }
 
-        override suspend fun loadAlbumRating(stationId: StationId, albumId: String) = page(AlbumRatingAccess.CanRate)
+        override suspend fun loadAlbumRating(stationId: StationId, albumId: String): AlbumRatingPage {
+            load()
+            return page(AlbumRatingAccess.CanRate)
+        }
 
         override suspend fun submitAlbumRating(stationId: StationId, albumId: String, value: String): AlbumRatingSubmission {
             ratingRequests++

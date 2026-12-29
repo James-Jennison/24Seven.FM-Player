@@ -38,6 +38,8 @@ import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksLoadStatus
 import com.codeframe78.twentyfourseven.player.domain.EditableProfile
 import com.codeframe78.twentyfourseven.player.domain.FavoriteChange
+import com.codeframe78.twentyfourseven.player.domain.FavoriteActionStatus
+import com.codeframe78.twentyfourseven.player.domain.FavoriteChangeStatus
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksRepository
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
 import com.codeframe78.twentyfourseven.player.domain.FavoriteTracksState
@@ -87,6 +89,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private val FAVORITES_MAY_HAVE_CHANGED =
+    setOf(FavoriteActionStatus.Added, FavoriteActionStatus.AlreadyFavorite, FavoriteActionStatus.Unconfirmed)
 
 enum class MainDestination { Player, Favorites, Chat, Queue, More }
 
@@ -471,6 +476,32 @@ class MainViewModel(
                 .collect { (_, status) -> if (status == AuthStatus.SignedIn) refreshUnreadPrivateMessages() }
         }
         viewModelScope.launch {
+            // The Favorites tab loads whenever it shows a signed-in station whose list has not been read, however
+            // the station, the tab, or the sign-in came about.
+            combine(stations.observeSelectedStation(), destination, selectedAuth, ::Triple)
+                .flatMapLatest { (station, selectedDestination, account) ->
+                    val shown = selectedDestination == MainDestination.Favorites &&
+                        station.capabilities.supportsFavorites &&
+                        account.stationId == station.id && account.status == AuthStatus.SignedIn
+                    if (shown) {
+                        favorites.observeFavorites(station.id)
+                            .map { station.id to (it.status == FavoriteTracksLoadStatus.Idle) }
+                    } else {
+                        flowOf(station.id to false)
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { (stationId, unread) ->
+                    if (unread) {
+                        launch {
+                            if (auth.observeAuth(stationId).first().status == AuthStatus.SignedIn) {
+                                favorites.refresh(stationId)
+                            }
+                        }
+                    }
+                }
+        }
+        viewModelScope.launch {
             stations.observeStations().collect { all ->
                 all.forEach { station ->
                     if (observedSessionStations.add(station.id)) {
@@ -512,14 +543,6 @@ class MainViewModel(
     fun selectDestination(destination: MainDestination) {
         this.destination.value = destination
         refreshUnreadPrivateMessages()
-        if (destination == MainDestination.Favorites) {
-            viewModelScope.launch {
-                val stationId = stations.observeSelectedStation().first().id
-                if (favorites.observeFavorites(stationId).first().status == FavoriteTracksLoadStatus.Idle) {
-                    favorites.refresh(stationId)
-                }
-            }
-        }
         if (destination == MainDestination.More) {
             viewModelScope.launch {
                 val station = stations.observeSelectedStation().first()
@@ -645,9 +668,6 @@ class MainViewModel(
         if (auth.observeAuth(stationId).first().status != AuthStatus.SignedIn) return@launch
         // A "sign in to see your favorites" answer from before this sign-in no longer applies.
         favorites.clear(stationId)
-        if (destination.value == MainDestination.Favorites && stations.observeSelectedStation().first().id == stationId) {
-            favorites.refresh(stationId)
-        }
         if (stations.observeStations().first().firstOrNull { it.id == stationId }?.capabilities?.supportsListenerActivity == true) {
             listenerActivity.refresh(stationId)
         }
@@ -702,6 +722,11 @@ class MainViewModel(
             return@launch
         }
         extras.openMemberFavorites(station.id, profile.username, memberNumber)
+    }
+
+    fun loadMoreMemberFavorites() = viewModelScope.launch {
+        val station = signedInStation { it.supportsMemberFavorites } ?: return@launch
+        extras.loadMoreMemberFavorites(station.id)
     }
 
     fun closeMemberFavorites() = viewModelScope.launch {
@@ -776,8 +801,11 @@ class MainViewModel(
 
     fun addCurrentTrackToFavorites() = viewModelScope.launch {
         val station = signedInStation { it.supportsNowPlayingFavorite } ?: return@launch
-        val track = currentStationTrack(station.id)?.track ?: return@launch
-        trackActions.addCurrentTrackToFavorites(station.id, track)
+        val playing = currentStationTrack(station.id) ?: return@launch
+        val track = playing.track ?: return@launch
+        trackActions.addCurrentTrackToFavorites(station.id, track, playing.artist, playing.albumId)
+        val outcome = trackActions.observeTrackActions(station.id).first().favorite.status
+        if (outcome in FAVORITES_MAY_HAVE_CHANGED) favorites.invalidate(station.id)
     }
 
     fun openAlbumRating() = viewModelScope.launch {
@@ -904,7 +932,16 @@ class MainViewModel(
             favorites.changeFavorite(station.id, songId, change)
         } else if (track.albumId != null) {
             // A ranked track that cannot be requested now: the station's feed names no song number for it.
-            favorites.changeRankedFavorite(station.id, track.position, change)
+            favorites.changeRankedFavorite(station.id, track, change)
+        } else {
+            return@launch
+        }
+        // The removed track may be the one playing, whose heart must not stay filled.
+        if (
+            change == FavoriteChange.Remove &&
+            favorites.observeFavorites(station.id).first().change.status != FavoriteChangeStatus.SignInRequired
+        ) {
+            trackActions.resetFavorite(station.id)
         }
     }
 

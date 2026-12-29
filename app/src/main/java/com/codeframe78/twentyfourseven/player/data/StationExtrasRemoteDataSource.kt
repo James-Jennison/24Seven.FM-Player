@@ -2,7 +2,6 @@ package com.codeframe78.twentyfourseven.player.data
 
 import com.codeframe78.twentyfourseven.player.domain.CalendarDay
 import com.codeframe78.twentyfourseven.player.domain.EditableProfile
-import com.codeframe78.twentyfourseven.player.domain.FavoriteTrack
 import com.codeframe78.twentyfourseven.player.domain.MemberListSort
 import com.codeframe78.twentyfourseven.player.domain.MemberProfile
 import com.codeframe78.twentyfourseven.player.domain.PLAYED_HISTORY_BLOCK_HOURS
@@ -24,7 +23,7 @@ internal interface ExtrasRemoteDataSource {
     suspend fun profile(stationId: StationId, username: String): MemberProfile?
 
     /** The public favorites list of the member with this number. Needs the listener's own station session. */
-    suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack>
+    suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int = 1): FavoriteTracksPage
     suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry>
     suspend fun news(stationId: StationId): List<StationNewsStory>
     suspend fun recentlyAdded(stationId: StationId): List<RecentlyAddedBatch>
@@ -71,9 +70,10 @@ internal class StationExtrasRemoteDataSource(
                 ?.takeIf { it.username.equals(name, ignoreCase = true) }
         }
 
-    override suspend fun memberFavorites(stationId: StationId, memberNumber: String): List<FavoriteTrack> =
+    override suspend fun memberFavorites(stationId: StationId, memberNumber: String, page: Int): FavoriteTracksPage =
         withContext(Dispatchers.IO) {
             require(memberNumber.matches(MEMBER_NUMBER))
+            require(page >= 1)
             // The stations show a favorites list to signed-in members only.
             if (!pages.hasSession(stationId)) throw FavoritesAuthenticationRequiredException()
             val origin = pages.origin(stationId)
@@ -88,9 +88,13 @@ internal class StationExtrasRemoteDataSource(
             if (favoritesParser.listMemberNumber(listUrl) != memberNumber) {
                 throw IOException("Favorites list belongs to a different member")
             }
-            val list = URI(listUrl)
+            val list = URI(listPageUrl(listUrl, page, requestableOnly = false))
             val response = pages.get(stationId, "${list.rawPath}?${list.rawQuery}", FAVORITES_LIST_LIMIT)
-            favoritesParser.parseTracks(response.body, origin)
+            if (favoritesParser.showsSignedOutVisitor(response.body, origin)) {
+                pages.expireSession(stationId)
+                throw FavoritesAuthenticationRequiredException()
+            }
+            favoritesParser.parseTracksPage(response.body, origin)
         }
 
     override suspend fun history(stationId: StationId, date: LocalDate, startHour: Int): List<PlayedHistoryEntry> =

@@ -184,7 +184,7 @@ internal fun TrackActionButtons(
     val station = state.selectedStation ?: return
     val nowPlaying = state.nowPlaying
     if (state.auth?.status != AuthStatus.SignedIn || nowPlaying.track.isNullOrBlank()) return
-    val favorite = state.trackActions?.favorite?.takeIf { it.trackTitle == nowPlaying.track }
+    val favorite = state.trackActions?.favorite?.takeIf { it.describes(nowPlaying) }
     val colors = if (onArtwork) {
         IconButtonDefaults.filledIconButtonColors(
             containerColor = Color.Black.copy(alpha = 0.6f),
@@ -374,7 +374,7 @@ internal fun currentRatingLine(currentRating: String?, voteCount: String?): Stri
 
 /** The outcome of the favorite action, shown only while it still describes the track that is playing. */
 internal fun favoriteResultLine(state: MainUiState): String? {
-    val favorite = state.trackActions?.favorite?.takeIf { it.trackTitle == state.nowPlaying.track } ?: return null
+    val favorite = state.trackActions?.favorite?.takeIf { it.describes(state.nowPlaying) } ?: return null
     val station = state.selectedStation?.shortName ?: "station"
     return when (favorite.status) {
         FavoriteActionStatus.Added -> "Added to your $station favorites"
@@ -382,6 +382,7 @@ internal fun favoriteResultLine(state: MainUiState): String? {
         FavoriteActionStatus.TrackChanged -> "The track changed before it could be added"
         FavoriteActionStatus.SignInRequired -> "Sign in to $station to add favorites"
         FavoriteActionStatus.Failed -> "The favorite could not be added right now"
+        FavoriteActionStatus.Unconfirmed -> "$station did not confirm the favorite was added"
         FavoriteActionStatus.Idle, FavoriteActionStatus.Working -> null
     }
 }
