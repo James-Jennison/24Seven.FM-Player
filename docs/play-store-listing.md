@@ -4,7 +4,8 @@
 
 Sent for review on December 31, 2026 on the owner's instruction, after 1.0.4 (24) went live. The 1.0.3 refresh below was
 never sent. Its short description is used unchanged, and its full description is used with one correction: the privacy
-paragraph now mentions the anonymous diagnostics Google's Cast component sends. The icon and feature graphic are unchanged.
+paragraph now mentions the anonymous diagnostics Google's Cast component sends. The icon and feature graphic were
+replaced the same day with the 24seven.FM antenna mark, matching the launch screen (owner, December 31, 2026).
 
 The October screenshots were not used: they show the earlier StreamingSoundtracks.com logo and are 2:1, while Play Console
 now asks for 9:16 or 16:9. The new ones are in `docs/play-store-assets/screenshots-1.0.4/`, captured from the 1.0.4 release
@@ -162,8 +163,8 @@ The owner confirmed the public support email on July 15, 2026. Console now recor
 
 ## Graphic inventory
 
-- App icon: complete at `docs/play-store-assets/app-icon-512.png` (512×512 PNG, 282,959 bytes)
-- Installed launcher icon: density-specific legacy PNGs plus adaptive foreground/background resources and an Android 13 monochrome radio-wave layer are complete; see `m23-launcher-polish.md`
+- App icon: complete at `docs/play-store-assets/app-icon-512.png` (512×512 PNG)
+- Installed launcher icon: density-specific legacy PNGs plus adaptive foreground/background resources and an Android 13 monochrome antenna-mark layer are complete; see `m23-launcher-polish.md`
 - Feature graphic: complete at `docs/play-store-assets/feature-graphic-1024x500.png` (1024×500 PNG, 628,135 bytes)
 - Phone screenshots: four privacy-reviewed 1080×1920 captures from the current August 11 Razr 2026 build are
   available under `docs/play-store-assets/screenshots/`: live Player, Favorite Tracks, live Queue, and More/privacy
@@ -184,7 +185,7 @@ Screenshots must show the actual app, avoid credentials or protected sessions, a
 
 ## Accessibility text draft
 
-- App icon: `Purple 24Seven.FM radio-wave app icon.`
+- App icon: `24seven.FM antenna mark on dark purple.`
 - Feature graphic: `Five colored radio signals crossing a dark 24Seven.FM player backdrop.`
 - Player screenshot: `Now Playing screen with live artwork, station controls, and five-station selector.`
 - Queue screenshot: `Upcoming and recently played station tracks in the native Queue screen.`
