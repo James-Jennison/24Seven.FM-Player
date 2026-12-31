@@ -1,5 +1,25 @@
 # Google Play store listing draft
 
+## Listing refresh sent with 1.0.4 (December 31, 2026)
+
+Sent for review on December 31, 2026 on the owner's instruction, after 1.0.4 (24) went live. The 1.0.3 refresh below was
+never sent. Its short description is used unchanged, and its full description is used with one correction: the privacy
+paragraph now mentions the anonymous diagnostics Google's Cast component sends. The icon and feature graphic are unchanged.
+
+The October screenshots were not used: they show the earlier StreamingSoundtracks.com logo and are 2:1, while Play Console
+now asks for 9:16 or 16:9. The new ones are in `docs/play-store-assets/screenshots-1.0.4/`, captured from the 1.0.4 release
+build, signed out, dark theme, on the Android 8 emulator on the build server at its own 1080x1920 size.
+
+| File | Play Console section | Shows |
+| --- | --- | --- |
+| `phone-104-01-sst.png` | Phone | Player on StreamingSoundtracks.com |
+| `phone-104-02-1980s.png` | Phone | Player on 1980s.FM |
+| `phone-104-03-adagio.png` | Phone | Player on Adagio.FM |
+| `phone-104-04-queue.png` | Phone | Queue |
+| `phone-104-05-more.png` | Phone | More tab, signed out |
+| `tablet7-104-01-player.png`, `tablet7-104-02-queue.png` | 7-inch tablet | Player and Queue, portrait |
+| `tablet10-104-01-player.png`, `tablet10-104-02-queue.png` | 10-inch tablet | Player and Queue, landscape |
+
 ## 1.0.3 listing refresh (drafted October 11, 2026; to be submitted with the 1.0.3 release so the 1.0.2 review clock is not restarted)
 
 The listing live on October 11, 2026 dates from August 25, 2026 and describes the pre-1.0.2 app. In the 28 days to
@@ -18,7 +38,7 @@ the August screenshots with 1.0.2 captures.
 Rejected alternatives, kept for reference: "Live internet radio: 80s hits, film soundtracks, classical, metal and
 trance." (77) and "24Seven.FM stations in one native player: 80s, soundtracks, classical, metal" (76).
 
-**Full description (2890/4000):**
+**Full description (3063/4000):**
 
 ```text
 24Seven.FM Player is a native Android radio app for the five 24Seven.FM internet radio stations: 1980s.FM, Adagio.FM, Death.FM, Entranced.FM and StreamingSoundtracks.com. Pick a station, press Play, and keep listening while you use other apps, lock the screen, or drive.
@@ -59,7 +79,7 @@ BUILT FOR PHONES, TABLETS AND FOLDABLES
 Layouts adapt from compact phones to large tablets and desktop windows. A persistent mini player keeps the controls close on every screen.
 
 PRIVATE BY DESIGN
-No ads, no analytics, no tracking SDKs, no developer-operated server. The app talks only to the station you choose. Community content is shown only after an age screen and your explicit choice, and there are report and block controls.
+No ads, no tracking SDKs, no developer analytics and no developer-operated server. Station content comes from the station you choose. Google's Cast component sends Google anonymous diagnostics; the privacy notice explains this. Community content is shown only after an age screen and your explicit choice, and there are report and block controls.
 
 24Seven.FM Player is the official Android app of the 24seven.FM internet radio network, developed and published by James Jennison with the network's approval. It is non-commercial: no ads and no paid features. Feature availability depends on each station's public pages and your station account.
 ```
