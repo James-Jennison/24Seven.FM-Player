@@ -5,7 +5,8 @@
 Sent for review on December 31, 2026 on the owner's instruction, after 1.0.4 (24) went live. The 1.0.3 refresh below was
 never sent. Its short description is used unchanged, and its full description is used with one correction: the privacy
 paragraph now mentions the anonymous diagnostics Google's Cast component sends. The icon and feature graphic were
-replaced the same day with the 24seven.FM antenna mark, matching the launch screen (owner, December 31, 2026).
+replaced the same day with the 24seven.FM antenna mark, matching the launch screen (owner, December 31, 2026),
+and sent in the same review. Both are declared as created or edited using AI in Play Console; the screenshots are not.
 
 The October screenshots were not used: they show the earlier StreamingSoundtracks.com logo and are 2:1, while Play Console
 now asks for 9:16 or 16:9. The new ones are in `docs/play-store-assets/screenshots-1.0.4/`, captured from the 1.0.4 release
@@ -107,7 +108,7 @@ Not included on purpose: Chat (a fresh install sits behind the community age gat
 Recently added (its "added by" line names a staff account), and the notification shade (emulator system notices).
 No account identities, request messages or private content appear.
 
-**Not changed by this refresh:** category, contact details, feature graphic, icon, content rating, Data safety.
+**Not changed by this refresh:** category, contact details, content rating, Data safety.
 
 **Submission note:** enter the short description, the full description and the new screenshots in Play Console
 only together with the 1.0.3 release under managed publishing, so the store page and the installed app change on the

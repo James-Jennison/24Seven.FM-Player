@@ -40,7 +40,7 @@ The [Player site](https://24sevenfmplayer.com/) introduces the product and its f
 | [1.0.2](docs/releases/1.0.2.md) | 21 | Published to Production on October 29, 2026 | `v1.0.2` |
 | [1.0.3](docs/releases/1.0.3.md) | 23 | Published to Production on December 4, 2026; replaced by 1.0.4 | `v1.0.3` |
 | [1.0.4](docs/releases/1.0.4.md) | 24 | Published to Production on December 31, 2026 | `v1.0.4` |
-| [1.0.5](docs/releases/1.0.5.md) | 25 | In preparation | not yet tagged |
+| [1.0.5](docs/releases/1.0.5.md) | 25 | Built, not signed | not yet tagged |
 
 Version 1.0.1 is an onboarding-contrast maintenance update. Its candidate passed 203 unit tests, lint, and 75 connected
 tests on the Android 16 Razr. Gates, evidence, and the controlled first-launch plan are recorded in the
