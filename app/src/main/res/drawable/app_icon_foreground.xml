@@ -1,26 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The signal arcs from the logo, sized for the adaptive icon's safe zone so every launcher mask keeps them whole. -->
+<!-- Launcher foreground: the 24seven.FM antenna mark in the Player's own palette, the same mark as the launch
+     screen (splash_icon.xml) redrawn with clean strokes, kept inside the adaptive icon's 66-unit safe circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#C9A8FF"
-        android:pathData="M36.5,70 A5.5,5.5 0 1 1 47.5,70 A5.5,5.5 0 1 1 36.5,70 Z" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:pathData="M42,55 A15,15 0 0 1 57,70" />
-    <path
-        android:strokeColor="#C9A8FF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:pathData="M42,45 A25,25 0 0 1 67,70" />
-    <path
-        android:strokeColor="#EEE4FF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:pathData="M42,35 A35,35 0 0 1 77,70" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9">
+        <path
+            android:strokeColor="@color/splash_mark"
+            android:strokeWidth="8.7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M30.9,37.6 L54,75.2 L77.1,37.6" />
+        <path
+            android:strokeColor="@color/splash_accent"
+            android:strokeWidth="6.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M46.35,44.65 A13.2,13.2 0 0 1 61.65,44.65" />
+        <path
+            android:strokeColor="@color/splash_accent"
+            android:strokeWidth="6.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M40.6,35.9 A23,23 0 0 1 67.4,35.9" />
+        <path
+            android:fillColor="@color/splash_accent"
+            android:pathData="M49.2,53.6 A4.8,4.8 0 1 1 58.8,53.6 A4.8,4.8 0 1 1 49.2,53.6 Z" />
+    </group>
 </vector>
