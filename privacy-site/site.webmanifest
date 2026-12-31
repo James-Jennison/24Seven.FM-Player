@@ -9,7 +9,7 @@
   "theme_color": "#09070f",
   "icons": [
     {
-      "src": "/assets/project/app-icon.png",
+      "src": "/assets/project/app-icon.png?v=105",
       "sizes": "512x512",
       "type": "image/png"
     }

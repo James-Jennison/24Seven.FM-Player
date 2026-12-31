@@ -15,7 +15,7 @@ section: features
 
 <section class="feature-grid" aria-label="Features">
   <article class="feature">
-    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/now-playing.webp' | relative_url }}" alt="The Player's Now Playing screen" width="560" height="1229"></div></div>
+    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/now-playing.webp' | relative_url }}?v={{ site.time | date: '%s' }}" alt="The Player's Now Playing screen" width="560" height="1181"></div></div>
     <div class="feature-copy">
       <span class="feature-number" aria-hidden="true">01</span>
       <h2>Playback that stays put.</h2>
@@ -23,7 +23,7 @@ section: features
     </div>
   </article>
   <article class="feature">
-    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/queue.webp' | relative_url }}" alt="The Player's Up next and Recently played screen" width="480" height="1053"></div></div>
+    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/queue.webp' | relative_url }}?v={{ site.time | date: '%s' }}" alt="The Player's Up next and Recently played screen" width="480" height="1012"></div></div>
     <div class="feature-copy">
       <span class="feature-number" aria-hidden="true">02</span>
       <h2>Context around the song.</h2>
@@ -31,15 +31,16 @@ section: features
     </div>
   </article>
   <article class="feature">
-    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/favorites.webp' | relative_url }}" alt="The Player's Favorite tracks screen" width="480" height="1053" loading="lazy"></div></div>
+    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/favorites.webp' | relative_url }}?v={{ site.time | date: '%s' }}" alt="The Player's Favorites screen, shown with demonstration entries" width="480" height="1012" loading="lazy"></div></div>
     <div class="feature-copy">
       <span class="feature-number" aria-hidden="true">03</span>
       <h2>Your station, your way.</h2>
       <p>Favorites, startup preferences, and station-aware features are kept clear without treating every station as identical.</p>
+      <small>Demonstration entries.</small>
     </div>
   </article>
   <article class="feature">
-    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/chat-demonstration.webp' | relative_url }}" alt="The Player's Station chat screen, shown with a demonstration conversation" width="480" height="1053" loading="lazy"></div></div>
+    <div class="feature-shot panel"><div class="phone"><img src="{{ '/assets/project/web/chat-demonstration.webp' | relative_url }}?v={{ site.time | date: '%s' }}" alt="The Player's Station chat screen, shown with a demonstration conversation" width="480" height="1012" loading="lazy"></div></div>
     <div class="feature-copy">
       <span class="feature-number" aria-hidden="true">04</span>
       <h2>Conversation with context.</h2>

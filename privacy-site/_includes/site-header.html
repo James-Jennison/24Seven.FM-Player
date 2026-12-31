@@ -2,7 +2,7 @@
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header" data-site-header>
   <a class="site-brand" href="{{ '/' | relative_url }}" aria-label="{{ include.product_name | default: '24Seven.FM Player' | escape }} home">
-    <img src="{{ '/assets/project/web/app-icon-96.png' | relative_url }}" alt="" width="42" height="42">
+    <img src="{{ '/assets/project/web/app-icon-96.png' | relative_url }}?v={{ site.time | date: '%s' }}" alt="" width="42" height="42">
     <span>{{ include.product_name | default: '24Seven.FM Player' }}</span>
   </a>
   <nav class="site-nav" id="site-navigation" aria-label="Primary navigation">

@@ -7,7 +7,7 @@
 <link rel="canonical" href="{{ canonical_url }}">
 <meta property="og:title" content="{{ meta_title | escape }}">
 <meta property="og:description" content="{{ meta_description | escape }}">
-<meta property="og:image" content="{{ social_image }}">
+<meta property="og:image" content="{{ social_image }}?v={{ site.time | date: '%s' }}">
 <meta property="og:image:width" content="1024">
 <meta property="og:image:height" content="500">
 <meta property="og:image:alt" content="24Seven.FM Player project artwork">
@@ -18,5 +18,5 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{ meta_title | escape }}">
 <meta name="twitter:description" content="{{ meta_description | escape }}">
-<meta name="twitter:image" content="{{ social_image }}">
+<meta name="twitter:image" content="{{ social_image }}?v={{ site.time | date: '%s' }}">
 <meta name="twitter:image:alt" content="24Seven.FM Player project artwork">
